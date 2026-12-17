@@ -660,7 +660,25 @@ impl Render for PanelView {
                     )
                     .child("↑↓ 选择  ·  Enter 粘贴  ·  Esc 收起"),
             )
-            .when(menu_open, |root| root.child(self.render_menu(palette, cx)))
+            .when(menu_open, |root| {
+                let close_menu = weak.clone();
+                root.child(
+                    div()
+                        .id("more-menu-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .on_click(move |_, _, cx| {
+                            let _ = close_menu.update(cx, |this, cx| {
+                                this.menu_open = false;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(self.render_menu(palette, cx))
+            })
     }
 }
 
@@ -675,7 +693,8 @@ fn render_card(
     let (label, icon_bytes, type_color) = kind_info(&row.kind, palette);
     let view_paste = view.clone();
     let view_favorite = view.clone();
-    let view_pin = view;
+    let view_pin = view.clone();
+    let view_delete = view;
     let id = row.id;
     let background = if selected {
         palette.card_selected
@@ -735,6 +754,7 @@ fn render_card(
         .child(
             div()
                 .id(("clip-card", id as u64))
+                .group("clip-card-actions")
                 .relative()
                 .h(px(78.))
                 .w_full()
@@ -810,59 +830,85 @@ fn render_card(
                         )
                         .child(
                             div()
-                                .id(("favorite", id as u64))
-                                .size(px(26.))
-                                .rounded_md()
                                 .flex()
                                 .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(palette.card_hover))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let _ = view_favorite.update(cx, |this, cx| {
-                                        this.toggle_row_favorite(id, cx);
-                                    });
+                                .gap(px(1.))
+                                .opacity(if selected || row.favorite || row.pinned {
+                                    1.0
+                                } else {
+                                    0.0
                                 })
-                                .child(icon(
-                                    ICON_STAR,
-                                    if row.favorite {
-                                        palette.gold
-                                    } else if selected {
-                                        palette.icon
-                                    } else {
-                                        type_color.opacity(0.0)
-                                    },
-                                    15.,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id(("pin", id as u64))
-                                .size(px(26.))
-                                .rounded_md()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(palette.card_hover))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let _ = view_pin.update(cx, |this, cx| {
-                                        this.toggle_row_pinned(id, cx);
-                                    });
-                                })
-                                .child(icon(
-                                    ICON_PIN,
-                                    if row.pinned {
-                                        palette.cyan
-                                    } else if selected {
-                                        palette.icon
-                                    } else {
-                                        type_color.opacity(0.0)
-                                    },
-                                    14.,
-                                )),
+                                .group_hover("clip-card-actions", |style| style.opacity(1.0))
+                                .child(
+                                    div()
+                                        .id(("favorite", id as u64))
+                                        .size(px(26.))
+                                        .rounded_md()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(palette.card_hover))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = view_favorite.update(cx, |this, cx| {
+                                                this.toggle_row_favorite(id, cx);
+                                            });
+                                        })
+                                        .child(icon(
+                                            ICON_STAR,
+                                            if row.favorite {
+                                                palette.gold
+                                            } else {
+                                                palette.icon
+                                            },
+                                            15.,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id(("pin", id as u64))
+                                        .size(px(26.))
+                                        .rounded_md()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(palette.card_hover))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = view_pin.update(cx, |this, cx| {
+                                                this.toggle_row_pinned(id, cx);
+                                            });
+                                        })
+                                        .child(icon(
+                                            ICON_PIN,
+                                            if row.pinned {
+                                                palette.cyan
+                                            } else {
+                                                palette.icon
+                                            },
+                                            14.,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id(("delete", id as u64))
+                                        .size(px(26.))
+                                        .rounded_md()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(palette.card_hover))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = view_delete.update(cx, |this, cx| {
+                                                this.delete_row(id, cx);
+                                            });
+                                        })
+                                        .child(icon(ICON_TRASH, palette.danger, 14.)),
+                                ),
                         ),
                 )
                 .child(div().px_3().child(body)),
