@@ -5,13 +5,13 @@ fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
 
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
-    let icon_path = out.join("pasteflow.ico");
+    let icon_path = out.join("fuckthepaste.ico");
     fs::write(&icon_path, make_icon()).expect("write generated application icon");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon(icon_path.to_string_lossy().as_ref());
-        resource.set("ProductName", "PasteFlow");
+        resource.set("ProductName", "FuckThePaste");
         resource.set("FileDescription", "Fast native Windows clipboard manager");
         resource
             .compile()

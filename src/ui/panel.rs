@@ -1,10 +1,20 @@
 use std::time::{Duration, Instant};
 
+use crate::{
+    clipboard,
+    models::ClipRow,
+    runtime::AppEvent,
+    store::SharedStore,
+    ui::theme::{
+        icon, Palette, ICON_CLIPBOARD, ICON_FOLDER, ICON_GRID, ICON_IMAGE, ICON_LINK, ICON_MORE,
+        ICON_PIN, ICON_SEARCH, ICON_SETTINGS, ICON_STAR, ICON_TEXT, ICON_TRASH, ICON_X,
+    },
+};
 use chrono::{DateTime, Local};
 use gpui::{
     div, img, px, uniform_list, AnyElement, Context, Entity, Focusable, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window,
 };
 use gpui_kit as gpui;
 use gpui_kit::{
@@ -12,21 +22,9 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     prelude::*,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-use crate::{
-    clipboard,
-    models::ClipRow,
-    runtime::{self, AppEvent},
-    store::SharedStore,
-    ui::theme::{
-        icon, Palette, ICON_CLIPBOARD, ICON_FOLDER, ICON_GRID, ICON_IMAGE, ICON_LINK, ICON_MORE,
-        ICON_PIN, ICON_SEARCH, ICON_SETTINGS, ICON_STAR, ICON_TEXT, ICON_TRASH, ICON_X,
-    },
-};
 
 actions!(
-    pasteflow_panel,
+    fuckthepaste_panel,
     [
         ClosePanel,
         PasteSelected,
@@ -341,7 +339,7 @@ impl PanelView {
             ))
             .child(div().my(px(4.)).h(px(1.)).bg(palette.border))
             .child(menu_button(
-                "退出 PasteFlow",
+                "退出 FuckThePaste",
                 ICON_X,
                 palette,
                 move |_, _, cx| {
@@ -417,7 +415,7 @@ impl Render for PanelView {
                 .overflow_hidden()
                 .child(
                     uniform_list(
-                        "pasteflow-clipboard-list",
+                        "fuckthepaste-clipboard-list",
                         rows_snapshot.len(),
                         move |range, _window, _cx| {
                             range
@@ -470,13 +468,10 @@ impl Render for PanelView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        if let Ok(handle) = window.window_handle() {
-                            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
-                                runtime::begin_window_drag(handle.hwnd.get() as _);
-                            }
-                        }
-                    })
+                    // Windows owns the move loop through GPUI's native drag
+                    // hit-test, avoiding re-entrant window messages in a
+                    // GPUI callback.
+                    .window_control_area(gpui::WindowControlArea::Drag)
                     .child(
                         div()
                             .size(px(34.))
@@ -498,7 +493,7 @@ impl Render for PanelView {
                                 div()
                                     .text_size(px(18.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("PasteFlow"),
+                                    .child("FuckThePaste"),
                             )
                             .child(
                                 div()
@@ -911,7 +906,7 @@ fn icon_button(
         .justify_center()
         .cursor_pointer()
         .text_color(palette.icon)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .occlude()
         .hover(|style| style.bg(palette.card_hover).text_color(palette.text))
         .on_click(handler)
         .child(icon(icon_bytes, palette.icon, 17.))

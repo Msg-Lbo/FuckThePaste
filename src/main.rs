@@ -83,18 +83,22 @@ fn main() {
             process::exit(0);
         }
         Err(error) => {
-            runtime::show_native_message("PasteFlow 无法启动", &error.to_string(), true);
+            runtime::show_native_message("FuckThePaste 无法启动", &error.to_string(), true);
             process::exit(1);
         }
     };
 
+    if let Err(error) = db::migrate_legacy_data_dir() {
+        runtime::show_native_message("FuckThePaste 无法迁移旧数据", &error.to_string(), true);
+        process::exit(1);
+    }
     updater::cleanup_old_updates();
     let data_dir = db::default_data_dir();
     let database = match db::Database::open(&data_dir.join("history.db")) {
         Ok(database) => database,
         Err(error) => {
             runtime::show_native_message(
-                "PasteFlow 无法读取历史",
+                "FuckThePaste 无法读取历史",
                 &format!("{}\n\n数据目录：{}", error, data_dir.display()),
                 true,
             );
@@ -103,13 +107,13 @@ fn main() {
     };
     let store = SharedStore::new(database, data_dir);
     if let Err(error) = runtime::enforce_shortcut_mode(&store) {
-        runtime::show_native_message("PasteFlow 无法应用快捷键模式", &error.to_string(), true);
+        runtime::show_native_message("FuckThePaste 无法应用快捷键模式", &error.to_string(), true);
         process::exit(1);
     }
     let bridge = match NativeBridge::start(store.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
-            runtime::show_native_message("PasteFlow 无法启动后台服务", &error.to_string(), true);
+            runtime::show_native_message("FuckThePaste 无法启动后台服务", &error.to_string(), true);
             process::exit(1);
         }
     };
@@ -140,7 +144,7 @@ fn main() {
             });
 
             // A hidden 1px GPUI window keeps the foreground executor alive
-            // when PasteFlow starts silently (--background) or after the
+            // when FuckThePaste starts silently (--background) or after the
             // popup has been destroyed. It is never shown or given focus.
             let keeper = gpui_kit::open_window(
                 WindowOptions {
@@ -230,6 +234,7 @@ fn run_shortcut_cli(args: &[String]) -> Option<i32> {
                 _ => None,
             })
     }?;
+    let _ = db::migrate_legacy_data_dir();
     let data_dir = db::default_data_dir();
     let database = db::Database::open(&data_dir.join("history.db")).ok()?;
     let store = SharedStore::new(database, data_dir);
@@ -321,7 +326,7 @@ fn open_panel(
                 Err(error) => {
                     runtime::mark_panel_open(false);
                     runtime::show_native_message(
-                        "无法打开 PasteFlow 面板",
+                        "无法打开 FuckThePaste 面板",
                         &error.to_string(),
                         true,
                     );
@@ -348,7 +353,7 @@ fn open_settings(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some("PasteFlow 设置".into()),
+                title: Some("FuckThePaste 设置".into()),
                 appears_transparent: false,
                 traffic_light_position: None,
             }),
@@ -434,7 +439,7 @@ fn handle_app_event(cx: &mut App, event: AppEvent) {
                 view.update(cx, |view, cx| view.update_result(result, cx));
             } else if let Ok(Some(update)) = result {
                 runtime::show_native_message(
-                    "PasteFlow 有新版本",
+                    "FuckThePaste 有新版本",
                     &format!(
                         "发现 v{}。打开“设置 → 更新与关于”即可下载并安装。",
                         update.version

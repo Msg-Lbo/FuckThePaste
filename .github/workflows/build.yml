@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: pasteflow-${{ github.ref }}
+  group: fuckthepaste-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,26 +49,31 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/PasteFlow.exe dist/PasteFlow.exe
+          Copy-Item target/release/FuckThePaste.exe dist/FuckThePaste.exe
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "installer\PasteFlow.iss"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "installer\FuckThePaste.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $portableHash = (Get-FileHash dist/PasteFlow.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableHash = (Get-FileHash dist/FuckThePaste.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content dist/FuckThePaste.exe.sha256 "$portableHash  FuckThePaste.exe" -NoNewline -Encoding ascii
+          # 为更名前的旧版更新器保留同名兼容资产。
+          Copy-Item dist/FuckThePaste.exe dist/PasteFlow.exe
           Set-Content dist/PasteFlow.exe.sha256 "$portableHash  PasteFlow.exe" -NoNewline -Encoding ascii
-          $installer = "dist/PasteFlow-Setup-$version-x64.exe"
+          $installer = "dist/FuckThePaste-Setup-$version-x64.exe"
           $installerHash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content "$installer.sha256" "$installerHash  PasteFlow-Setup-$version-x64.exe" -NoNewline -Encoding ascii
+          Set-Content "$installer.sha256" "$installerHash  FuckThePaste-Setup-$version-x64.exe" -NoNewline -Encoding ascii
           Get-ChildItem dist | Select-Object Name,Length
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PasteFlow-windows-x64
+          name: FuckThePaste-windows-x64
           path: |
+            dist/FuckThePaste.exe
+            dist/FuckThePaste.exe.sha256
             dist/PasteFlow.exe
             dist/PasteFlow.exe.sha256
-            dist/PasteFlow-Setup-*-x64.exe
-            dist/PasteFlow-Setup-*-x64.exe.sha256
+            dist/FuckThePaste-Setup-*-x64.exe
+            dist/FuckThePaste-Setup-*-x64.exe.sha256
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -77,9 +82,11 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            dist/FuckThePaste.exe
+            dist/FuckThePaste.exe.sha256
             dist/PasteFlow.exe
             dist/PasteFlow.exe.sha256
-            dist/PasteFlow-Setup-*-x64.exe
-            dist/PasteFlow-Setup-*-x64.exe.sha256
+            dist/FuckThePaste-Setup-*-x64.exe
+            dist/FuckThePaste-Setup-*-x64.exe.sha256
           fail_on_unmatched_files: true
 

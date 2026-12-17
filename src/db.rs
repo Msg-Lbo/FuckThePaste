@@ -275,7 +275,38 @@ pub fn default_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("PasteFlow")
+        .join("FuckThePaste")
+}
+
+pub fn migrate_legacy_data_dir() -> Result<()> {
+    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return Ok(());
+    };
+    let legacy = local_app_data.join("PasteFlow");
+    let current = local_app_data.join("FuckThePaste");
+    if current.exists() || !legacy.exists() {
+        return Ok(());
+    }
+    if fs::rename(&legacy, &current).is_ok() {
+        return Ok(());
+    }
+    copy_directory(&legacy, &current)?;
+    Ok(())
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_directory(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
