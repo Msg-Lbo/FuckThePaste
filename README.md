@@ -20,6 +20,13 @@ PasteFlow 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻�
 - Release 改为 Windows GUI 子系统，不再出现空的 CMD 控制台窗口。
 - 收藏、置顶按钮阻止点击事件冒泡，更新状态时不再误触整张卡片的粘贴动作。
 
+### v1.2.2 快捷键、拖动与失焦
+
+- 原生前台看门狗改为从面板真正创建后开始判断，不再依赖首次激活通知；即使窗口尚未获得焦点，直接点击外部也会收起。
+- 新增 `Win+V 工作方式` 设置：`隔离系统快捷键` 保留 Windows 设置；`替换系统剪贴板` 会保存原值并关闭 Windows 剪贴板历史与云同步，由 PasteFlow 独占快捷键。切回隔离模式或卸载时会恢复原设置。
+- 键盘钩子回调不再调用 `SendInput`，消除低级钩子超时导致系统原生面板偶尔接管 `Win+V` 的问题。
+- 面板顶部标题区支持按住拖动；搜索、分类和卡片区域仍保持正常点击。
+
 这个版本替换了 v1.1 的手写 GDI/Win32 页面，重点修复了实际使用中暴露的问题：
 
 - **不再打开黑色启动窗口**：GPUI 只在按下 `Win+V` 或点击托盘时创建已着色的弹层，没有先显示一个空白主窗口。
@@ -63,7 +70,7 @@ PasteFlow 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻�
 建议从 [最新 Release](https://github.com/Msg-Lbo/PasteFlow/releases/latest) 下载：
 
 ```text
-PasteFlow-Setup-1.2.1-x64.exe
+PasteFlow-Setup-1.2.2-x64.exe
 ```
 
 安装包默认安装到：
@@ -74,13 +81,13 @@ PasteFlow-Setup-1.2.1-x64.exe
 
 这是当前用户安装，不需要管理员权限。安装器支持中文，提供可选的开机启动与桌面快捷方式，并可通过“应用和功能”或开始菜单中的卸载程序移除。
 
-同一个 Release 也包含单文件便携版 `PasteFlow.exe`。如果从旧版本升级，建议首次手动下载 v1.2.1 安装包；v1.2.0 之后可直接使用设置中的在线更新。
+同一个 Release 也包含单文件便携版 `PasteFlow.exe`。如果从旧版本升级，建议首次手动下载 v1.2.2 安装包；较新的安装版可直接使用设置中的在线更新。
 
 发布资产旁提供对应的 `.sha256` 文件，可在 PowerShell 中校验：
 
 ```powershell
-$expected = (Get-Content .\PasteFlow-Setup-1.2.1-x64.exe.sha256).Split()[0]
-$actual = (Get-FileHash .\PasteFlow-Setup-1.2.1-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$expected = (Get-Content .\PasteFlow-Setup-1.2.2-x64.exe.sha256).Split()[0]
+$actual = (Get-FileHash .\PasteFlow-Setup-1.2.2-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $actual -eq $expected
 ```
 
@@ -91,6 +98,7 @@ $actual -eq $expected
 | 操作 | 行为 |
 | --- | --- |
 | `Win+V` | 打开面板；面板已打开时再次按下可收起 |
+| 按住顶部标题区拖动 | 移动面板；下次呼出仍会重新跟随鼠标 |
 | 单击卡片 / `Enter` | 恢复剪贴板并粘贴到呼出前的窗口 |
 | `Ctrl+C` | 仅复制到剪贴板，不关闭面板 |
 | `Ctrl+F` | 聚焦搜索框 |
@@ -142,20 +150,20 @@ git clone https://github.com/Msg-Lbo/PasteFlow.git
 cd PasteFlow
 cargo test --locked
 cargo build --release --locked
-iscc "/DMyAppVersion=1.2.1" "installer\PasteFlow.iss"
+iscc "/DMyAppVersion=1.2.2" "installer\PasteFlow.iss"
 ```
 
 构建结果：
 
 ```text
 target\release\PasteFlow.exe
-dist\PasteFlow-Setup-1.2.1-x64.exe
+dist\PasteFlow-Setup-1.2.2-x64.exe
 ```
 
 发布新版本时先更新 `Cargo.toml` 的版本号，再提交并推送标签：
 
 ```powershell
-git tag v1.2.1
+git tag v1.2.2
 git push origin main --follow-tags
 ```
 

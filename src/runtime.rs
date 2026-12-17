@@ -3,11 +3,11 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering},
         mpsc, Arc,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
@@ -22,8 +22,9 @@ use windows_sys::Win32::{
         DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
         LibraryLoader::GetModuleHandleW,
         Registry::{
-            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-            HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+            RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD,
+            REG_SZ,
         },
         Threading::{CreateMutexW, GetCurrentProcessId},
     },
@@ -31,7 +32,8 @@ use windows_sys::Win32::{
         Controls::MARGINS,
         HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+            GetAsyncKeyState, ReleaseCapture, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT,
+            KEYEVENTF_KEYUP,
         },
         Shell::{
             ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
@@ -42,12 +44,12 @@ use windows_sys::Win32::{
             DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
             GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
             KillTimer, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, PostThreadMessageW,
-            RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenu,
-            TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, HICON, MB_ICONERROR,
-            MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD,
-            TPM_RIGHTBUTTON, WM_APP, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE, WM_DESTROY,
-            WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
-            WNDCLASSEXW,
+            RegisterClassExW, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+            TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, HICON, HTCAPTION,
+            MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY,
+            TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE,
+            WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN,
+            WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
         },
     },
 };
@@ -63,6 +65,15 @@ const CONTROL_TITLE: &str = "PasteFlow Native Runtime";
 const MUTEX_NAME: &str = "Local\\PasteFlow.SingleInstance";
 const STARTUP_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const STARTUP_VALUE: &str = "PasteFlow";
+const CLIPBOARD_SETTINGS_KEY: &str = "Software\\Microsoft\\Clipboard";
+const HISTORY_VALUE: &str = "EnableClipboardHistory";
+const CLOUD_VALUE: &str = "EnableCloudClipboard";
+pub const SETTING_SHORTCUT_MODE: &str = "shortcut_mode";
+pub const SHORTCUT_MODE_ISOLATE: &str = "isolate";
+pub const SHORTCUT_MODE_REPLACE: &str = "replace";
+const SAVED_HISTORY: &str = "native_clipboard_history_original";
+const SAVED_CLOUD: &str = "native_clipboard_cloud_original";
+const SAVED_MARKER: &str = "native_clipboard_settings_saved";
 const WM_APP_HOTKEY: u32 = WM_APP + 21;
 const WM_APP_TRAY: u32 = WM_APP + 22;
 const WM_APP_SECOND_INSTANCE: u32 = WM_APP + 23;
@@ -77,6 +88,9 @@ const PASTEFLOW_INPUT_MARKER: usize = 0x5041_5354;
 static HELPER_HWND: AtomicIsize = AtomicIsize::new(0);
 static PASTE_TARGET: AtomicIsize = AtomicIsize::new(0);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+static PANEL_OPENED_AT: AtomicU64 = AtomicU64::new(0);
+static FOREGROUND_LOST_SENT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 pub enum AppEvent {
@@ -138,8 +152,6 @@ impl NativeBridge {
                     sender: helper_sender.clone(),
                     icon: LoadIconW(instance, 1 as *const u16),
                     tray_added: false,
-                    ignore_foreground_until: Instant::now(),
-                    foreground_lost_sent: false,
                 });
                 let helper_ptr = Box::into_raw(helper);
                 let hwnd = CreateWindowExW(
@@ -207,14 +219,34 @@ impl NativeBridge {
     }
 }
 
+pub fn mark_panel_open(open: bool) {
+    PANEL_OPEN.store(open, Ordering::SeqCst);
+    FOREGROUND_LOST_SENT.store(false, Ordering::SeqCst);
+    if open {
+        PANEL_OPENED_AT.store(unix_millis(), Ordering::SeqCst);
+    }
+}
+
+pub fn begin_window_drag(hwnd: HWND) {
+    unsafe {
+        ReleaseCapture();
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
+    }
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 struct HelperWindow {
     hwnd: HWND,
     store: SharedStore,
     sender: Sender<AppEvent>,
     icon: HICON,
     tray_added: bool,
-    ignore_foreground_until: Instant,
-    foreground_lost_sent: bool,
 }
 
 unsafe fn add_tray_icon(helper: &mut HelperWindow) {
@@ -268,11 +300,6 @@ fn send_show_panel_for(helper: &mut HelperWindow, target_window: HWND) {
     if target != 0 && target != HELPER_HWND.load(Ordering::SeqCst) {
         PASTE_TARGET.store(target, Ordering::SeqCst);
     }
-    // GPUI may lazily initialize the renderer for a newly created window.
-    // Long enough for the popup to acquire activation, while the GPUI
-    // activation observer still closes it immediately once rendered.
-    helper.ignore_foreground_until = Instant::now() + Duration::from_millis(15000);
-    helper.foreground_lost_sent = false;
     let (x, y) = popup_position(target_window);
     let _ = helper.sender.send_blocking(AppEvent::ShowPanel { x, y });
 }
@@ -358,6 +385,11 @@ unsafe extern "system" fn control_window_proc(
             0
         }
         WM_APP_HOTKEY => {
+            // Never inject input from inside WH_KEYBOARD_LL. Doing so can
+            // exceed Windows' low-level hook timeout and let the native
+            // Win+V handler run. The hook now returns immediately; the
+            // control-window thread emits the harmless chord marker.
+            inject_chord_marker();
             send_show_panel(helper);
             0
         }
@@ -379,19 +411,20 @@ unsafe extern "system" fn control_window_proc(
             0
         }
         WM_TIMER if wparam == FOREGROUND_TIMER_ID => {
-            if Instant::now() >= helper.ignore_foreground_until {
+            if PANEL_OPEN.load(Ordering::SeqCst)
+                && unix_millis().saturating_sub(PANEL_OPENED_AT.load(Ordering::SeqCst)) >= 180
+            {
                 let foreground = GetForegroundWindow();
                 let mut process_id = 0u32;
                 if !foreground.is_null() {
                     GetWindowThreadProcessId(foreground, &mut process_id);
                 }
                 if process_id != GetCurrentProcessId() {
-                    if !helper.foreground_lost_sent {
-                        helper.foreground_lost_sent = true;
+                    if !FOREGROUND_LOST_SENT.swap(true, Ordering::SeqCst) {
                         let _ = helper.sender.send_blocking(AppEvent::ForegroundLost);
                     }
                 } else {
-                    helper.foreground_lost_sent = false;
+                    FOREGROUND_LOST_SENT.store(false, Ordering::SeqCst);
                 }
             }
             0
@@ -495,7 +528,6 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 HotkeyAction::Pass => {}
                 HotkeyAction::SwallowV => return 1,
                 HotkeyAction::TriggerAndSwallowV => {
-                    inject_chord_marker();
                     let hwnd = HELPER_HWND.load(Ordering::SeqCst) as HWND;
                     if !hwnd.is_null() {
                         PostMessageW(hwnd, WM_APP_HOTKEY, 0, 0);
@@ -587,6 +619,167 @@ pub fn signal_existing_instance() {
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+pub fn set_shortcut_mode(store: &SharedStore, replace_native: bool) -> Result<()> {
+    if replace_native {
+        if store.setting(SAVED_MARKER).as_deref() != Some("1") {
+            let history = read_clipboard_dword(HISTORY_VALUE)?;
+            let cloud = read_clipboard_dword(CLOUD_VALUE)?;
+            store.set_setting(SAVED_HISTORY, &encode_original(history))?;
+            store.set_setting(SAVED_CLOUD, &encode_original(cloud))?;
+            store.set_setting(SAVED_MARKER, "1")?;
+        }
+        write_clipboard_dword(HISTORY_VALUE, 0)?;
+        write_clipboard_dword(CLOUD_VALUE, 0)?;
+        store.set_setting(SETTING_SHORTCUT_MODE, SHORTCUT_MODE_REPLACE)?;
+    } else {
+        if store.setting(SAVED_MARKER).as_deref() == Some("1") {
+            restore_clipboard_dword(
+                HISTORY_VALUE,
+                store.setting(SAVED_HISTORY).as_deref().unwrap_or("missing"),
+            )?;
+            restore_clipboard_dword(
+                CLOUD_VALUE,
+                store.setting(SAVED_CLOUD).as_deref().unwrap_or("missing"),
+            )?;
+            store.set_setting(SAVED_HISTORY, "")?;
+            store.set_setting(SAVED_CLOUD, "")?;
+            store.set_setting(SAVED_MARKER, "0")?;
+        }
+        store.set_setting(SETTING_SHORTCUT_MODE, SHORTCUT_MODE_ISOLATE)?;
+    }
+    Ok(())
+}
+
+pub fn enforce_shortcut_mode(store: &SharedStore) -> Result<()> {
+    if store.setting(SETTING_SHORTCUT_MODE).as_deref() == Some(SHORTCUT_MODE_REPLACE) {
+        set_shortcut_mode(store, true)?;
+    }
+    Ok(())
+}
+
+fn encode_original(value: Option<u32>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "missing".into())
+}
+
+fn restore_clipboard_dword(name: &str, original: &str) -> Result<()> {
+    if original == "missing" {
+        delete_clipboard_value(name)
+    } else {
+        let value = original
+            .parse::<u32>()
+            .with_context(|| format!("无效的系统剪贴板设置快照：{original}"))?;
+        write_clipboard_dword(name, value)
+    }
+}
+
+fn read_clipboard_dword(name: &str) -> Result<Option<u32>> {
+    let path = wide(CLIPBOARD_SETTINGS_KEY);
+    let name = wide(name);
+    let mut key: HKEY = null_mut();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
+    if status == 2 {
+        return Ok(None);
+    }
+    if status != 0 {
+        anyhow::bail!("无法读取 Windows 剪贴板设置（错误 {status}）");
+    }
+    let mut kind = 0u32;
+    let mut value = 0u32;
+    let mut bytes = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            null_mut(),
+            &mut kind,
+            &mut value as *mut u32 as *mut u8,
+            &mut bytes,
+        )
+    };
+    unsafe {
+        RegCloseKey(key);
+    }
+    if status == 2 {
+        return Ok(None);
+    }
+    if status != 0 || kind != REG_DWORD {
+        anyhow::bail!("Windows 剪贴板设置格式异常（错误 {status}）");
+    }
+    Ok(Some(value))
+}
+
+fn write_clipboard_dword(name: &str, value: u32) -> Result<()> {
+    let path = wide(CLIPBOARD_SETTINGS_KEY);
+    let name = wide(name);
+    let mut key: HKEY = null_mut();
+    let mut disposition = 0u32;
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            null_mut(),
+            0,
+            KEY_SET_VALUE,
+            null(),
+            &mut key,
+            &mut disposition,
+        )
+    };
+    if status != 0 {
+        anyhow::bail!("无法打开 Windows 剪贴板设置（错误 {status}）");
+    }
+    let status = unsafe {
+        RegSetValueExW(
+            key,
+            name.as_ptr(),
+            0,
+            REG_DWORD,
+            &value as *const u32 as *const u8,
+            size_of::<u32>() as u32,
+        )
+    };
+    unsafe {
+        RegCloseKey(key);
+    }
+    if status != 0 {
+        anyhow::bail!("无法修改 Windows 剪贴板设置（错误 {status}）");
+    }
+    Ok(())
+}
+
+fn delete_clipboard_value(name: &str) -> Result<()> {
+    let path = wide(CLIPBOARD_SETTINGS_KEY);
+    let name = wide(name);
+    let mut key: HKEY = null_mut();
+    let status =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut key) };
+    if status == 2 {
+        return Ok(());
+    }
+    if status != 0 {
+        anyhow::bail!("无法打开 Windows 剪贴板设置（错误 {status}）");
+    }
+    let status = unsafe { RegDeleteValueW(key, name.as_ptr()) };
+    unsafe {
+        RegCloseKey(key);
+    }
+    if status != 0 && status != 2 {
+        anyhow::bail!("无法恢复 Windows 剪贴板设置（错误 {status}）");
+    }
+    Ok(())
 }
 
 pub fn startup_enabled() -> bool {
