@@ -16,6 +16,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, WAIT_TIMEOUT},
+    System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+        REG_DWORD, REG_SZ,
+    },
     System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
 };
 
@@ -207,16 +211,24 @@ fn process_is_running(pid: u32) -> bool {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(12))
         .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(30))
-        .user_agent(&format!("PasteFlow/{VERSION} (Windows)"))
-        .build()
+        .user_agent(&format!("PasteFlow/{VERSION} (Windows)"));
+    if let Some(raw) = configured_proxy() {
+        if let Ok(proxy) = ureq::Proxy::new(&raw) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder.build()
 }
 
 fn download_text(agent: &ureq::Agent, url: &str) -> Result<String> {
-    let response = agent.get(url).call().context("下载更新校验信息失败")?;
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| anyhow!("下载更新校验信息失败：{error}"))?;
     let mut text = String::new();
     response
         .into_reader()
@@ -224,6 +236,146 @@ fn download_text(agent: &ureq::Agent, url: &str) -> Result<String> {
         .read_to_string(&mut text)
         .context("读取更新校验信息失败")?;
     Ok(text)
+}
+
+fn configured_proxy() -> Option<String> {
+    for name in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
+        if let Ok(value) = env::var(name) {
+            if let Some(proxy) = normalize_proxy(&value) {
+                return Some(proxy);
+            }
+        }
+    }
+
+    const INTERNET_SETTINGS: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    if registry_dword(INTERNET_SETTINGS, "ProxyEnable").unwrap_or(0) == 0 {
+        return None;
+    }
+    registry_string(INTERNET_SETTINGS, "ProxyServer").and_then(|value| normalize_proxy(&value))
+}
+
+fn normalize_proxy(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let selected = if raw.contains('=') {
+        raw.split(';')
+            .filter_map(|part| part.split_once('='))
+            .find(|(kind, _)| kind.eq_ignore_ascii_case("https"))
+            .or_else(|| {
+                raw.split(';')
+                    .filter_map(|part| part.split_once('='))
+                    .find(|(kind, _)| kind.eq_ignore_ascii_case("http"))
+            })?
+            .1
+    } else {
+        raw
+    }
+    .trim();
+    if selected.is_empty() {
+        return None;
+    }
+    if selected.contains("://") {
+        Some(selected.to_string())
+    } else {
+        Some(format!("http://{selected}"))
+    }
+}
+
+fn registry_dword(path: &str, name: &str) -> Option<u32> {
+    let (kind, bytes) = registry_value(path, name)?;
+    if kind != REG_DWORD || bytes.len() < 4 {
+        return None;
+    }
+    Some(u32::from_le_bytes(bytes[..4].try_into().ok()?))
+}
+
+fn registry_string(path: &str, name: &str) -> Option<String> {
+    let (kind, bytes) = registry_value(path, name)?;
+    if kind != REG_SZ {
+        return None;
+    }
+    let words: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|word| u16::from_le_bytes(*word))
+        .take_while(|word| *word != 0)
+        .collect();
+    Some(String::from_utf16_lossy(&words))
+}
+
+fn registry_value(path: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let path = wide(path);
+    let name = wide(name);
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: path and name are valid null-terminated UTF-16 strings.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+
+    let mut kind = 0u32;
+    let mut size = 0u32;
+    // SAFETY: key was opened for KEY_QUERY_VALUE and output pointers are valid.
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if status != 0 || size == 0 || size > 64 * 1024 {
+        unsafe {
+            RegCloseKey(key);
+        }
+        return None;
+    }
+
+    let mut bytes = vec![0u8; size as usize];
+    // SAFETY: bytes is allocated for exactly `size` bytes.
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            bytes.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    unsafe {
+        RegCloseKey(key);
+    }
+    if status != 0 {
+        return None;
+    }
+    bytes.truncate(size as usize);
+    Some((kind, bytes))
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn find_asset<'a>(assets: &'a [UpdateAsset], name: &str) -> Option<&'a UpdateAsset> {
@@ -269,7 +421,7 @@ pub fn cleanup_old_updates() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{is_newer, normalize_proxy};
 
     #[test]
     fn version_comparison_handles_padding_and_prerelease() {
@@ -278,5 +430,18 @@ mod tests {
         assert!(!is_newer("1.0.0", "1.0.0"));
         assert!(is_newer("1.0.0", "1.0.0-beta.1"));
         assert!(!is_newer("1.0.0-beta.1", "1.0.0"));
+    }
+
+    #[test]
+    fn windows_proxy_forms_are_normalized() {
+        assert_eq!(
+            normalize_proxy("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            normalize_proxy("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(normalize_proxy("   "), None);
     }
 }
