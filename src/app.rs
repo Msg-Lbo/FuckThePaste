@@ -104,34 +104,31 @@ const MENU_EXIT: usize = 2104;
 const STARTUP_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const STARTUP_VALUE: &str = "PasteFlow";
 
-const LOGICAL_WIDTH: i32 = 388;
-const LOGICAL_HEIGHT: i32 = 620;
+const LOGICAL_WIDTH: i32 = 420;
+const LOGICAL_HEIGHT: i32 = 640;
 const HEADER_HEIGHT: i32 = 52;
-const TABS_Y: i32 = 52;
-const TABS_HEIGHT: i32 = 38;
-const CONTENT_TOP: i32 = 96;
-const FOOTER_HEIGHT: i32 = 34;
-const CARD_MARGIN: i32 = 12;
+const FILTER_Y: i32 = 104;
+const FILTER_HEIGHT: i32 = 32;
+const CONTENT_TOP: i32 = 148;
+const FOOTER_HEIGHT: i32 = 38;
+const CARD_MARGIN: i32 = 14;
 const CARD_HEIGHT: i32 = 78;
 const CARD_GAP: i32 = 8;
-const TAB_COUNT: usize = 6;
-
-const FILTER_VALUES: [i64; 5] = [0, 1, 3, 4, 5];
-const TAB_GLYPHS: [&str; 6] = [
-    "\u{E8A9}", // all
-    "\u{E734}", // favorites
-    "\u{E8A5}", // text
-    "\u{E91B}", // images
-    "\u{E8B7}", // files
-    "\u{E74D}", // clear
+const FILTER_TABS: [(&str, i64); 5] = [
+    ("全部", 0),
+    ("收藏", 1),
+    ("文本", 3),
+    ("图片", 4),
+    ("文件", 5),
 ];
+const FILTER_WIDTHS: [i32; 5] = [58, 64, 58, 58, 58];
+const FILTER_GAP: i32 = 6;
 
 const GLYPH_PIN: &str = "\u{E718}";
 const GLYPH_STAR_OUTLINE: &str = "\u{E734}";
 const GLYPH_STAR_FILLED: &str = "\u{E735}";
 const GLYPH_MORE: &str = "\u{E712}";
 const GLYPH_SEARCH: &str = "\u{E721}";
-const GLYPH_KEYBOARD: &str = "\u{E765}";
 const GLYPH_LINK: &str = "\u{E71B}";
 
 static HOTKEY_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -157,6 +154,7 @@ pub struct App {
     hwnd: HWND,
     db: Database,
     search: HWND,
+    brand_font: HFONT,
     ui_font: HFONT,
     small_font: HFONT,
     icon_font: HFONT,
@@ -188,6 +186,7 @@ impl App {
             hwnd: null_mut(),
             db,
             search: null_mut(),
+            brand_font: null_mut(),
             ui_font: null_mut(),
             small_font: null_mut(),
             icon_font: null_mut(),
@@ -228,6 +227,7 @@ impl App {
             self.s(LOGICAL_HEIGHT),
             0x0002 | 0x0010,
         );
+        self.brand_font = make_font(self.s(18), 600, "Microsoft YaHei UI", self.dpi);
         self.ui_font = make_font(self.s(15), 400, "Microsoft YaHei UI", self.dpi);
         self.small_font = make_font(self.s(12), 400, "Microsoft YaHei UI", self.dpi);
         self.icon_font = make_font(self.s(17), 400, "Segoe MDL2 Assets", self.dpi);
@@ -311,9 +311,9 @@ impl App {
         SendMessageW(self.search, 0x0030, self.ui_font as WPARAM, 1);
         windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow(
             self.search,
-            self.s(104),
-            self.s(16),
-            self.s(208),
+            self.s(52),
+            self.s(63),
+            self.s(344),
             self.s(24),
             1,
         );
@@ -866,14 +866,10 @@ impl App {
     }
 
     fn select_filter_tab(&mut self, tab: usize) {
-        if tab >= TAB_COUNT {
+        let Some((_, value)) = FILTER_TABS.get(tab) else {
             return;
-        }
-        if tab == 5 {
-            self.clear_unprotected();
-            return;
-        }
-        self.filter = FILTER_VALUES[tab];
+        };
+        self.filter = *value;
         self.scroll_px = 0;
         self.refresh(None);
     }
@@ -884,21 +880,32 @@ impl App {
         SetForegroundWindow(self.hwnd);
         SetFocus(self.hwnd);
 
-        if rect_contains((326, 8, 352, 44), lx, ly) {
-            self.toggle_selected(false);
-            return;
-        }
-        if rect_contains((354, 8, 384, 44), lx, ly) {
+        if rect_contains((LOGICAL_WIDTH - 48, 8, LOGICAL_WIDTH - 6, 46), lx, ly) {
             self.show_more_menu();
             return;
         }
-        if (TABS_Y..TABS_Y + TABS_HEIGHT).contains(&ly) {
-            for tab in 0..TAB_COUNT {
-                let left = 12 + tab as i32 * 34;
-                if rect_contains((left, TABS_Y + 3, left + 30, TABS_Y + 33), lx, ly) {
+        if (FILTER_Y..FILTER_Y + FILTER_HEIGHT).contains(&ly) {
+            let mut left = CARD_MARGIN;
+            for (tab, width) in FILTER_WIDTHS.iter().enumerate() {
+                let right = left + width;
+                if rect_contains((left, FILTER_Y, right, FILTER_Y + FILTER_HEIGHT), lx, ly) {
                     self.select_filter_tab(tab);
                     return;
                 }
+                left = right + FILTER_GAP;
+            }
+            if rect_contains(
+                (
+                    LOGICAL_WIDTH - 46,
+                    FILTER_Y,
+                    LOGICAL_WIDTH - 14,
+                    FILTER_Y + FILTER_HEIGHT,
+                ),
+                lx,
+                ly,
+            ) {
+                self.clear_unprotected();
+                return;
             }
         }
 
@@ -906,16 +913,16 @@ impl App {
             if let Some(index) = self.card_at(lx, ly) {
                 let top = CONTENT_TOP + index as i32 * self.row_stride() - self.scroll_px;
                 let star = (
-                    LOGICAL_WIDTH - CARD_MARGIN - 52,
-                    top + 51,
-                    LOGICAL_WIDTH - CARD_MARGIN - 28,
-                    top + 72,
+                    LOGICAL_WIDTH - CARD_MARGIN - 66,
+                    top + 5,
+                    LOGICAL_WIDTH - CARD_MARGIN - 42,
+                    top + 36,
                 );
                 let pin = (
-                    LOGICAL_WIDTH - CARD_MARGIN - 28,
-                    top + 51,
+                    LOGICAL_WIDTH - CARD_MARGIN - 40,
+                    top + 5,
                     LOGICAL_WIDTH - CARD_MARGIN - 4,
-                    top + 72,
+                    top + 36,
                 );
                 self.selected = Some(index);
                 self.ensure_visible(index);
@@ -959,12 +966,12 @@ impl App {
         let mut action = None;
         if let Some(index) = row {
             let top = CONTENT_TOP + index as i32 * self.row_stride() - self.scroll_px;
-            if ly >= top + 51 && ly < top + 72 {
-                if (LOGICAL_WIDTH - CARD_MARGIN - 52..LOGICAL_WIDTH - CARD_MARGIN - 28)
+            if ly >= top + 5 && ly < top + 36 {
+                if (LOGICAL_WIDTH - CARD_MARGIN - 66..LOGICAL_WIDTH - CARD_MARGIN - 42)
                     .contains(&lx)
                 {
                     action = Some((index, 1));
-                } else if (LOGICAL_WIDTH - CARD_MARGIN - 28..LOGICAL_WIDTH - CARD_MARGIN)
+                } else if (LOGICAL_WIDTH - CARD_MARGIN - 40..LOGICAL_WIDTH - CARD_MARGIN)
                     .contains(&lx)
                 {
                     action = Some((index, 2));
@@ -1050,66 +1057,122 @@ impl App {
         fill_rect(dc, full, Colors::BG);
         SetBkMode(dc, TRANSPARENT as i32);
 
-        // Brand mark.
-        let logo = self.physical_rect((14, 11, 46, 43));
-        round_box(dc, logo, self.s(9), Colors::BLUE, Colors::BLUE, 1);
-        let clip_body = self.physical_rect((22, 20, 38, 36));
+        // Brand header: the wordmark and shortcut identity make this a
+        // PasteFlow panel rather than a generic icon toolbar.
+        let logo = self.physical_rect((14, 12, 44, 42));
+        round_box(dc, logo, self.s(9), Colors::BLUE, Colors::CYAN, 2);
+        let clip_body = self.physical_rect((21, 21, 37, 36));
         round_box(dc, clip_body, self.s(3), Colors::WHITE, Colors::WHITE, 1);
-        let clip_top = self.physical_rect((26, 17, 34, 23));
+        let clip_top = self.physical_rect((25, 18, 33, 24));
         round_box(dc, clip_top, self.s(2), Colors::BLUE, Colors::BLUE, 1);
-        let clip_inner = self.physical_rect((27, 18, 33, 21));
+        let clip_inner = self.physical_rect((27, 19, 31, 22));
         round_box(dc, clip_inner, self.s(1), Colors::WHITE, Colors::WHITE, 1);
-        for (y1, y2) in [(25, 33), (29, 31)] {
-            fill_rect(dc, self.physical_rect((25, y1, y2, y1 + 2)), Colors::BLUE);
+        for (y1, y2) in [(25, 32), (29, 30)] {
+            fill_rect(dc, self.physical_rect((24, y1, y2, y1 + 2)), Colors::BLUE);
         }
-
-        // Search container. The native EDIT is transparently framed by this box.
-        let search = self.physical_rect((78, 10, 322, 44));
-        round_box(dc, search, self.s(11), Colors::SEARCH_BG, Colors::BORDER, 1);
-        self.draw_glyph(dc, "\u{E721}", (88, 16, 101, 38), Colors::MUTED, 14);
-        SetBkColor(dc, rgb(13, 17, 24));
-
-        let selected_pinned = self
-            .selected
-            .and_then(|index| self.rows.get(index))
-            .map(|row| row.pinned)
-            .unwrap_or(false);
+        draw_text(
+            dc,
+            self.brand_font,
+            "PasteFlow",
+            Colors::TEXT,
+            self.physical_rect((54, 8, 230, 32)),
+            0x20 | 0x4 | 0x800,
+        );
+        draw_text(
+            dc,
+            self.small_font,
+            "本地剪贴板",
+            Colors::MUTED,
+            self.physical_rect((55, 29, 190, 48)),
+            0x20 | 0x4 | 0x800,
+        );
+        let shortcut = self.physical_rect((LOGICAL_WIDTH - 126, 15, LOGICAL_WIDTH - 54, 38));
+        round_box(dc, shortcut, self.s(8), Colors::CHIP_BG, Colors::BORDER, 1);
+        draw_text(
+            dc,
+            self.small_font,
+            "WIN + V",
+            Colors::CYAN,
+            shortcut,
+            0x20 | 0x4 | 0x1 | 0x800,
+        );
         self.draw_glyph(
             dc,
-            GLYPH_PIN,
-            (329, 12, 349, 42),
-            if selected_pinned {
-                Colors::BLUE_LIGHT
-            } else {
-                Colors::ICON
-            },
+            GLYPH_MORE,
+            (LOGICAL_WIDTH - 46, 13, LOGICAL_WIDTH - 12, 43),
+            Colors::ICON,
             18,
         );
-        self.draw_glyph(dc, GLYPH_MORE, (359, 12, 380, 42), Colors::ICON, 18);
 
-        // Category tabs.
-        for tab in 0..TAB_COUNT {
-            let left = 12 + tab as i32 * 34;
-            let rect = self.physical_rect((left, TABS_Y + 3, left + 30, TABS_Y + 33));
-            let filter_value = if tab == 5 { -1 } else { FILTER_VALUES[tab] };
-            let active = filter_value == self.filter;
-            if active {
-                round_box(dc, rect, self.s(8), Colors::BLUE, Colors::BLUE, 1);
-            }
-            self.draw_glyph(
+        // Search container. The native EDIT is transparently framed by this box.
+        let search = self.physical_rect((14, 56, LOGICAL_WIDTH - 14, 94));
+        round_box(dc, search, self.s(11), Colors::SEARCH_BG, Colors::BORDER, 1);
+        self.draw_glyph(dc, GLYPH_SEARCH, (27, 66, 43, 86), Colors::MUTED, 14);
+        SetBkColor(dc, rgb(13, 17, 24));
+
+        // Named category pills keep filters understandable without relying on
+        // a memorized icon-only toolbar.
+        let mut left = CARD_MARGIN;
+        for (index, (label, value)) in FILTER_TABS.iter().enumerate() {
+            let right = left + FILTER_WIDTHS[index];
+            let rect = self.physical_rect((left, FILTER_Y, right, FILTER_Y + FILTER_HEIGHT));
+            let active = self.filter == *value;
+            round_box(
                 dc,
-                TAB_GLYPHS[tab],
-                (left + 5, TABS_Y + 7, left + 25, TABS_Y + 29),
+                rect,
+                self.s(16),
+                if active {
+                    Colors::FILTER_ACTIVE
+                } else {
+                    Colors::CHIP_BG
+                },
+                if active {
+                    Colors::BLUE_LIGHT
+                } else {
+                    Colors::CARD_BORDER
+                },
+                1,
+            );
+            draw_text(
+                dc,
+                self.small_font,
+                label,
                 if active {
                     Colors::WHITE
-                } else if tab == 5 {
-                    Colors::DANGER
                 } else {
-                    Colors::ICON
+                    Colors::TEXT_SOFT
                 },
-                17,
+                rect,
+                0x20 | 0x4 | 0x1 | 0x800,
             );
+            left = right + FILTER_GAP;
         }
+        let clear = self.physical_rect((
+            LOGICAL_WIDTH - 46,
+            FILTER_Y + 1,
+            LOGICAL_WIDTH - 14,
+            FILTER_Y + FILTER_HEIGHT - 1,
+        ));
+        round_box(
+            dc,
+            clear,
+            self.s(9),
+            Colors::CHIP_BG,
+            Colors::CARD_BORDER,
+            1,
+        );
+        self.draw_glyph(
+            dc,
+            "\u{E74D}",
+            (
+                LOGICAL_WIDTH - 42,
+                FILTER_Y + 5,
+                LOGICAL_WIDTH - 18,
+                FILTER_Y + 28,
+            ),
+            Colors::DANGER,
+            15,
+        );
 
         // Card viewport.
         let content_top = self.s(CONTENT_TOP);
@@ -1153,10 +1216,14 @@ impl App {
             format!("共 {} 项", self.rows.len())
         };
         let footer_rect = self.physical_rect((
-            14,
-            LOGICAL_HEIGHT - 29,
-            LOGICAL_WIDTH - 45,
-            LOGICAL_HEIGHT - 7,
+            16,
+            LOGICAL_HEIGHT - 31,
+            if toast_active {
+                LOGICAL_WIDTH - 16
+            } else {
+                150
+            },
+            LOGICAL_HEIGHT - 8,
         ));
         draw_text(
             dc,
@@ -1170,18 +1237,21 @@ impl App {
             footer_rect,
             0x20 | 0x4 | 0x8000 | 0x800,
         );
-        self.draw_glyph(
-            dc,
-            GLYPH_KEYBOARD,
-            (
-                LOGICAL_WIDTH - 40,
-                LOGICAL_HEIGHT - 29,
-                LOGICAL_WIDTH - 14,
-                LOGICAL_HEIGHT - 7,
-            ),
-            Colors::MUTED,
-            15,
-        );
+        if !toast_active {
+            draw_text(
+                dc,
+                self.small_font,
+                "↑↓ 选择  ·  Enter 粘贴",
+                Colors::MUTED,
+                self.physical_rect((
+                    LOGICAL_WIDTH - 190,
+                    LOGICAL_HEIGHT - 31,
+                    LOGICAL_WIDTH - 16,
+                    LOGICAL_HEIGHT - 8,
+                )),
+                0x20 | 0x4 | 0x2 | 0x800,
+            );
+        }
     }
 
     unsafe fn draw_card(&mut self, dc: HDC, index: usize, row: &ClipRow, top: i32) {
@@ -1201,29 +1271,31 @@ impl App {
             Colors::CARD
         };
         let border = if selected {
-            Colors::BLUE_LIGHT
+            Colors::SELECTED_BORDER
         } else {
             Colors::CARD_BORDER
         };
-        round_box(
-            dc,
-            rect,
-            self.s(11),
-            fill,
-            border,
-            if selected { self.s(2).max(1) } else { 1 },
-        );
+        round_box(dc, rect, self.s(12), fill, border, 1);
+        if selected {
+            let rail = self.physical_rect((
+                CARD_MARGIN + 2,
+                top + 13,
+                CARD_MARGIN + 6,
+                top + CARD_HEIGHT - 13,
+            ));
+            round_box(dc, rail, self.s(2), Colors::CYAN, Colors::CYAN, 1);
+        }
 
         let (label, glyph, tile_color, preview_color) = kind_style(&row.kind);
-        let tile = self.physical_rect((24, top + 10, 46, top + 32));
-        round_box(dc, tile, self.s(6), tile_color, tile_color, 1);
-        self.draw_glyph(dc, glyph, (26, top + 12, 44, top + 32), Colors::WHITE, 13);
+        let tile = self.physical_rect((28, top + 9, 52, top + 33));
+        round_box(dc, tile, self.s(7), Colors::TILE_BG, tile_color, 1);
+        self.draw_glyph(dc, glyph, (30, top + 12, 50, top + 32), tile_color, 14);
         draw_text(
             dc,
             self.small_font,
             label,
-            Colors::TEXT_SOFT,
-            self.physical_rect((52, top + 11, 170, top + 32)),
+            tile_color,
+            self.physical_rect((60, top + 10, 160, top + 32)),
             0x20 | 0x4 | 0x800,
         );
         draw_text(
@@ -1235,14 +1307,19 @@ impl App {
             } else {
                 Colors::MUTED
             },
-            self.physical_rect((240, top + 11, LOGICAL_WIDTH - CARD_MARGIN - 12, top + 32)),
+            self.physical_rect((
+                LOGICAL_WIDTH - CARD_MARGIN - 174,
+                top + 10,
+                LOGICAL_WIDTH - CARD_MARGIN - 68,
+                top + 32,
+            )),
             0x20 | 0x4 | 0x2 | 0x800,
         );
 
         if row.kind == "image" {
             if self.ensure_thumbnail(row.id) {
                 if let Some(thumbnail) = self.thumbs.get(&row.id) {
-                    let destination = self.physical_rect((24, top + 41, 78, top + 70));
+                    let destination = self.physical_rect((28, top + 41, 82, top + 70));
                     let mut info: BITMAPINFO = zeroed();
                     info.bmiHeader = BITMAPINFOHEADER {
                         biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -1278,7 +1355,7 @@ impl App {
                     self.ui_font,
                     &row.preview,
                     Colors::TEXT,
-                    self.physical_rect((90, top + 42, LOGICAL_WIDTH - 68, top + 72)),
+                    self.physical_rect((92, top + 41, LOGICAL_WIDTH - CARD_MARGIN - 14, top + 72)),
                     0x20 | 0x4 | 0x8000 | 0x800,
                 );
             }
@@ -1288,53 +1365,57 @@ impl App {
                 self.ui_font,
                 &row.preview,
                 preview_color,
-                self.physical_rect((24, top + 41, LOGICAL_WIDTH - 68, top + 72)),
+                self.physical_rect((28, top + 41, LOGICAL_WIDTH - CARD_MARGIN - 14, top + 72)),
                 0x20 | 0x4 | 0x8000 | 0x800,
             );
         }
 
         let star_hovered = self.hover_action == Some((index, 1));
         let pin_hovered = self.hover_action == Some((index, 2));
-        self.draw_glyph(
-            dc,
-            if row.favorite {
-                GLYPH_STAR_FILLED
-            } else {
-                GLYPH_STAR_OUTLINE
-            },
-            (
-                LOGICAL_WIDTH - CARD_MARGIN - 52,
-                top + 51,
-                LOGICAL_WIDTH - CARD_MARGIN - 28,
-                top + 72,
-            ),
-            if row.favorite {
-                Colors::GOLD
-            } else if star_hovered {
-                Colors::TEXT
-            } else {
-                Colors::ICON
-            },
-            15,
-        );
-        self.draw_glyph(
-            dc,
-            GLYPH_PIN,
-            (
-                LOGICAL_WIDTH - CARD_MARGIN - 28,
-                top + 51,
-                LOGICAL_WIDTH - CARD_MARGIN - 4,
-                top + 72,
-            ),
-            if row.pinned {
-                Colors::BLUE_LIGHT
-            } else if pin_hovered {
-                Colors::TEXT
-            } else {
-                Colors::ICON
-            },
-            15,
-        );
+        if selected || hovered || row.favorite {
+            self.draw_glyph(
+                dc,
+                if row.favorite {
+                    GLYPH_STAR_FILLED
+                } else {
+                    GLYPH_STAR_OUTLINE
+                },
+                (
+                    LOGICAL_WIDTH - CARD_MARGIN - 66,
+                    top + 7,
+                    LOGICAL_WIDTH - CARD_MARGIN - 42,
+                    top + 34,
+                ),
+                if row.favorite {
+                    Colors::GOLD
+                } else if star_hovered {
+                    Colors::TEXT
+                } else {
+                    Colors::ICON
+                },
+                15,
+            );
+        }
+        if selected || hovered || row.pinned {
+            self.draw_glyph(
+                dc,
+                GLYPH_PIN,
+                (
+                    LOGICAL_WIDTH - CARD_MARGIN - 40,
+                    top + 7,
+                    LOGICAL_WIDTH - CARD_MARGIN - 8,
+                    top + 34,
+                ),
+                if row.pinned {
+                    Colors::CYAN
+                } else if pin_hovered {
+                    Colors::TEXT
+                } else {
+                    Colors::ICON
+                },
+                15,
+            );
+        }
     }
 
     unsafe fn draw_empty_state(&self, dc: HDC, top: i32, bottom: i32) {
@@ -1490,15 +1571,20 @@ struct Colors;
 
 impl Colors {
     const BG: u32 = rgb(12, 14, 18);
-    const CARD: u32 = rgb(17, 20, 25);
-    const CARD_HOVER: u32 = rgb(23, 28, 36);
-    const CARD_SELECTED: u32 = rgb(17, 29, 48);
-    const CARD_BORDER: u32 = rgb(48, 54, 64);
+    const CARD: u32 = rgb(18, 22, 30);
+    const CARD_HOVER: u32 = rgb(24, 31, 42);
+    const CARD_SELECTED: u32 = rgb(16, 34, 53);
+    const CARD_BORDER: u32 = rgb(39, 48, 61);
+    const SELECTED_BORDER: u32 = rgb(47, 94, 146);
     const SEARCH_BG: u32 = rgb(13, 17, 24);
     const BORDER: u32 = rgb(52, 59, 72);
     const DIVIDER: u32 = rgb(32, 37, 46);
     const BLUE: u32 = rgb(47, 111, 235);
     const BLUE_LIGHT: u32 = rgb(87, 151, 255);
+    const CYAN: u32 = rgb(62, 203, 211);
+    const CHIP_BG: u32 = rgb(18, 24, 33);
+    const FILTER_ACTIVE: u32 = rgb(29, 72, 105);
+    const TILE_BG: u32 = rgb(19, 26, 37);
     const TEXT: u32 = rgb(242, 245, 249);
     const TEXT_SOFT: u32 = rgb(207, 213, 222);
     const MUTED: u32 = rgb(142, 150, 165);
@@ -1522,7 +1608,7 @@ fn kind_style(kind: &str) -> (&'static str, &'static str, u32, u32) {
     match kind {
         "image" => ("图片", "\u{E91B}", rgb(101, 73, 194), Colors::TEXT),
         "files" => ("文件", "\u{E8B7}", rgb(180, 124, 37), Colors::TEXT),
-        "link" => ("链接", GLYPH_LINK, rgb(38, 108, 203), rgb(112, 177, 255)),
+        "link" => ("链接", GLYPH_LINK, rgb(62, 190, 206), rgb(108, 218, 228)),
         _ => ("文本", "\u{E8A5}", rgb(36, 100, 224), Colors::TEXT),
     }
 }
@@ -1647,9 +1733,7 @@ unsafe extern "system" fn window_proc(
             let x = app.logical_x(point.x);
             let y = app.logical_y(point.y);
             if y < HEADER_HEIGHT
-                && !rect_contains((78, 8, 322, 46), x, y)
-                && !rect_contains((324, 6, 354, 46), x, y)
-                && !rect_contains((354, 6, 386, 46), x, y)
+                && !rect_contains((LOGICAL_WIDTH - 48, 6, LOGICAL_WIDTH - 6, 46), x, y)
             {
                 HTCAPTION as LRESULT
             } else {
@@ -1744,7 +1828,7 @@ unsafe extern "system" fn window_proc(
                 app.tray_added = false;
             }
             RemoveClipboardFormatListener(hwnd);
-            for handle in [app.ui_font, app.small_font, app.icon_font] {
+            for handle in [app.brand_font, app.ui_font, app.small_font, app.icon_font] {
                 if !handle.is_null() {
                     DeleteObject(handle as HGDIOBJ);
                 }
