@@ -203,8 +203,10 @@ fn read_files() -> Result<Vec<String>> {
 
 fn decode_wide_text(bytes: &[u8]) -> String {
     let words: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|w| u16::from_le_bytes([w[0], w[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|w| u16::from_le_bytes(*w))
         .take_while(|w| *w != 0)
         .collect();
     String::from_utf16_lossy(&words)
