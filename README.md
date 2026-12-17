@@ -1,16 +1,23 @@
-# PasteFlow
+# FuckThePaste
 
-[![Build](https://github.com/Msg-Lbo/PasteFlow/actions/workflows/build.yml/badge.svg)](https://github.com/Msg-Lbo/PasteFlow/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/github/v/release/Msg-Lbo/PasteFlow)](https://github.com/Msg-Lbo/PasteFlow/releases/latest)
-[![License](https://img.shields.io/github/license/Msg-Lbo/PasteFlow)](LICENSE)
+[![Build](https://github.com/Msg-Lbo/FuckThePaste/actions/workflows/build.yml/badge.svg)](https://github.com/Msg-Lbo/FuckThePaste/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/Msg-Lbo/FuckThePaste)](https://github.com/Msg-Lbo/FuckThePaste/releases/latest)
+[![License](https://img.shields.io/github/license/Msg-Lbo/FuckThePaste)](LICENSE)
 
-PasteFlow 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻系统托盘，接管 `Win+V`，用 GPUI 的 GPU 渲染管线显示一个会自动收起、可随时重新呼出的紧凑剪贴板面板。
+FuckThePaste 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻系统托盘，接管 `Win+V`，用 GPUI 的 GPU 渲染管线显示一个会自动收起、可随时重新呼出的紧凑剪贴板面板。
 
 它没有 Electron、WebView、浏览器内核或常驻 Node.js。界面由 Rust、[GPUI](https://github.com/zed-industries/gpui)、[GPUI Kit](https://github.com/longbridge/gpui-kit) 与同一套 Lucide 线性图标构成。
 
-![PasteFlow GPUI 主界面](docs/screenshot.png)
+![FuckThePaste GPUI 主界面](docs/screenshot.png)
 
 ## v1.2 重构
+
+### v1.2.3 更名与拖动修复
+
+- 拖动改为 GPUI 原生窗口控制命中区域，由 Windows 直接处理移动循环，修复拖动闪退。
+- 项目名、界面品牌、可执行文件和安装包统一更名为 `FuckThePaste`。
+- 自动迁移旧版本地数据目录，并保留旧名称便携资产以支持在线升级。
+- 完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### v1.2.1 交互修复
 
@@ -23,7 +30,7 @@ PasteFlow 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻�
 ### v1.2.2 快捷键、拖动与失焦
 
 - 原生前台看门狗改为从面板真正创建后开始判断，不再依赖首次激活通知；即使窗口尚未获得焦点，直接点击外部也会收起。
-- 新增 `Win+V 工作方式` 设置：`隔离系统快捷键` 保留 Windows 设置；`替换系统剪贴板` 会保存原值并关闭 Windows 剪贴板历史与云同步，由 PasteFlow 独占快捷键。切回隔离模式或卸载时会恢复原设置。
+- 新增 `Win+V 工作方式` 设置：`隔离系统快捷键` 保留 Windows 设置；`替换系统剪贴板` 会保存原值并关闭 Windows 剪贴板历史与云同步，由 FuckThePaste 独占快捷键。切回隔离模式或卸载时会恢复原设置。
 - 键盘钩子回调不再调用 `SendInput`，消除低级钩子超时导致系统原生面板偶尔接管 `Win+V` 的问题。
 - 面板顶部标题区支持按住拖动；搜索、分类和卡片区域仍保持正常点击。
 
@@ -67,27 +74,27 @@ PasteFlow 是一个面向 Windows 10/11 的原生剪贴板管理器。它常驻�
 
 ## 安装
 
-建议从 [最新 Release](https://github.com/Msg-Lbo/PasteFlow/releases/latest) 下载：
+建议从 [最新 Release](https://github.com/Msg-Lbo/FuckThePaste/releases/latest) 下载：
 
 ```text
-PasteFlow-Setup-1.2.2-x64.exe
+FuckThePaste-Setup-1.2.3-x64.exe
 ```
 
 安装包默认安装到：
 
 ```text
-%LOCALAPPDATA%\Programs\PasteFlow
+%LOCALAPPDATA%\Programs\FuckThePaste
 ```
 
 这是当前用户安装，不需要管理员权限。安装器支持中文，提供可选的开机启动与桌面快捷方式，并可通过“应用和功能”或开始菜单中的卸载程序移除。
 
-同一个 Release 也包含单文件便携版 `PasteFlow.exe`。如果从旧版本升级，建议首次手动下载 v1.2.2 安装包；较新的安装版可直接使用设置中的在线更新。
+同一个 Release 也包含单文件便携版 `FuckThePaste.exe`。如果从旧版本升级，建议首次手动下载 v1.2.3 安装包；较新的安装版可直接使用设置中的在线更新。
 
 发布资产旁提供对应的 `.sha256` 文件，可在 PowerShell 中校验：
 
 ```powershell
-$expected = (Get-Content .\PasteFlow-Setup-1.2.2-x64.exe.sha256).Split()[0]
-$actual = (Get-FileHash .\PasteFlow-Setup-1.2.2-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$expected = (Get-Content .\FuckThePaste-Setup-1.2.3-x64.exe.sha256).Split()[0]
+$actual = (Get-FileHash .\FuckThePaste-Setup-1.2.3-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $actual -eq $expected
 ```
 
@@ -116,10 +123,10 @@ $actual -eq $expected
 
 ## 在线更新
 
-PasteFlow 使用 GitHub Releases 作为更新源：
+FuckThePaste 使用 GitHub Releases 作为更新源：
 
 1. `设置 → 更新与关于` 调用 GitHub API 获取最新稳定版。
-2. 下载 `PasteFlow.exe.sha256` 与 `PasteFlow.exe`。
+2. 下载 `FuckThePaste.exe.sha256` 与 `FuckThePaste.exe`。
 3. 本地计算 SHA-256；不一致时立即取消安装。
 4. 将当前程序复制为独立临时更新器，退出 GPUI 进程。
 5. 临时更新器等待旧进程退出，替换安装路径下的可执行文件，再以静默方式重启。
@@ -129,13 +136,13 @@ PasteFlow 使用 GitHub Releases 作为更新源：
 ## 数据与隐私
 
 ```text
-%LOCALAPPDATA%\PasteFlow\
+%LOCALAPPDATA%\FuckThePaste\
 ├── history.db          # SQLite 历史、设置与状态
 ├── thumbnails\         # 图片卡片的本地缩略图缓存
 └── updates\            # 下载中的更新与临时更新器
 ```
 
-数据库与图片均留在本机，不上传、不联网同步、没有账号与遥测。剪贴板原文没有额外加密，同一 Windows 账户下能读取这些文件的程序也可以读取它们。Windows 自带的剪贴板历史与跨设备同步仍是独立系统设置，不受 PasteFlow 控制。
+数据库与图片均留在本机，不上传、不联网同步、没有账号与遥测。剪贴板原文没有额外加密，同一 Windows 账户下能读取这些文件的程序也可以读取它们。Windows 自带的剪贴板历史与跨设备同步仍是独立系统设置，不受 FuckThePaste 控制。
 
 ## 从源码构建
 
@@ -146,24 +153,24 @@ PasteFlow 使用 GitHub Releases 作为更新源：
 - Inno Setup 6（只构建安装包时需要）
 
 ```powershell
-git clone https://github.com/Msg-Lbo/PasteFlow.git
-cd PasteFlow
+git clone https://github.com/Msg-Lbo/FuckThePaste.git
+cd FuckThePaste
 cargo test --locked
 cargo build --release --locked
-iscc "/DMyAppVersion=1.2.2" "installer\PasteFlow.iss"
+iscc "/DMyAppVersion=1.2.3" "installer\FuckThePaste.iss"
 ```
 
 构建结果：
 
 ```text
-target\release\PasteFlow.exe
-dist\PasteFlow-Setup-1.2.2-x64.exe
+target\release\FuckThePaste.exe
+dist\FuckThePaste-Setup-1.2.3-x64.exe
 ```
 
 发布新版本时先更新 `Cargo.toml` 的版本号，再提交并推送标签：
 
 ```powershell
-git tag v1.2.2
+git tag v1.2.3
 git push origin main --follow-tags
 ```
 
@@ -181,14 +188,14 @@ GitHub Actions 在 `windows-latest` 上执行格式检查、Clippy、测试、Re
 | `src/store.rs` | 线程安全共享历史、设置与缩略图缓存 |
 | `src/clipboard.rs` | 文本/富文本/图片/文件的 Win32 剪贴板转换 |
 | `src/updater.rs` | 代理与直连回退、SHA-256、自替换更新器 |
-| `installer/PasteFlow.iss` | Inno Setup 当前用户安装器 |
+| `installer/FuckThePaste.iss` | Inno Setup 当前用户安装器 |
 | `assets/icons/` | GPUI 面板与设置使用的 Lucide 图标及许可证 |
 
 ## 设计与产品参考
 
 - [Zed GPUI](https://github.com/zed-industries/gpui)：Entity、GPU 渲染、窗口与异步模型。
 - [GPUI Kit](https://github.com/longbridge/gpui-kit)：输入框、开关、按钮、主题与 Lucide 图标资产。
-- [EcoPaste](https://github.com/ayangweb/EcoPaste)：参考其本地优先、收藏/置顶、隐私设置、备份与独立设置窗口的产品组织方式；PasteFlow 的代码、界面和 Windows 原生集成均为独立实现。
+- [EcoPaste](https://github.com/ayangweb/EcoPaste)：参考其本地优先、收藏/置顶、隐私设置、备份与独立设置窗口的产品组织方式；FuckThePaste 的代码、界面和 Windows 原生集成均为独立实现。
 
 第三方图标许可证见 [`assets/icons/LICENSE-LUCIDE`](assets/icons/LICENSE-LUCIDE)。
 

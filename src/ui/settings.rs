@@ -256,7 +256,7 @@ impl Render for SettingsView {
                             div()
                                 .text_size(px(12.))
                                 .text_color(palette.muted)
-                                .child("可以选择只隔离系统快捷键，也可以禁用 Windows 自带剪贴板历史，由 PasteFlow 独占 Win+V。"),
+                                .child("可以选择只隔离系统快捷键，也可以禁用 Windows 自带剪贴板历史，由 FuckThePaste 独占 Win+V。"),
                         )
                         .child(
                             div()
@@ -292,7 +292,7 @@ impl Render for SettingsView {
                                 ))
                                 .child(shortcut_mode_choice(
                                     "替换系统剪贴板",
-                                    "关闭 Windows 剪贴板历史与云同步，由 PasteFlow 完全接管 Win+V。",
+                                    "关闭 Windows 剪贴板历史与云同步，由 FuckThePaste 完全接管 Win+V。",
                                     "replace",
                                     self.replace_clipboard,
                                     palette,
@@ -639,7 +639,7 @@ impl Render for SettingsView {
                                                 div()
                                                     .text_size(px(17.))
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .child("PasteFlow"),
+                                                    .child("FuckThePaste"),
                                             )
                                             .child(
                                                 div()
@@ -745,7 +745,7 @@ impl Render for SettingsView {
                                         div()
                                             .text_size(px(12.))
                                             .text_color(palette.muted)
-                                            .child("github.com/Msg-Lbo/PasteFlow"),
+                                            .child("github.com/Msg-Lbo/FuckThePaste"),
                                     ),
                             )
                             .child(
@@ -754,7 +754,7 @@ impl Render for SettingsView {
                                     .on_click(move |_, _, cx| {
                                         let _ = browser_view.update(cx, |_, _| {
                                             let _ = runtime::open_external(
-                                                "https://github.com/Msg-Lbo/PasteFlow",
+                                                "https://github.com/Msg-Lbo/FuckThePaste",
                                             );
                                         });
                                     }),
@@ -809,7 +809,7 @@ impl Render for SettingsView {
                                 div()
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("PasteFlow 设置"),
+                                    .child("FuckThePaste 设置"),
                             ),
                     )
                     .child(self.nav_button(Section::General, "通用", ICON_SETTINGS, palette, cx))

@@ -159,7 +159,11 @@ mod tests {
 
     #[test]
     fn standalone_http_urls_are_classified_as_links() {
-        let link = CapturedClip::text(" https://github.com/Msg-Lbo/PasteFlow ".into(), None, None);
+        let link = CapturedClip::text(
+            " https://github.com/Msg-Lbo/FuckThePaste ".into(),
+            None,
+            None,
+        );
         assert_eq!(link.kind, "link");
         let sentence = CapturedClip::text("visit https://github.com today".into(), None, None);
         assert_eq!(sentence.kind, "text");

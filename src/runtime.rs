@@ -32,8 +32,7 @@ use windows_sys::Win32::{
         Controls::MARGINS,
         HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, ReleaseCapture, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT,
-            KEYEVENTF_KEYUP,
+            GetAsyncKeyState, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
         },
         Shell::{
             ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
@@ -44,12 +43,12 @@ use windows_sys::Win32::{
             DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
             GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
             KillTimer, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, PostThreadMessageW,
-            RegisterClassExW, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-            TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, HICON, HTCAPTION,
-            MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY,
-            TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE,
-            WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN,
-            WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+            RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenu,
+            TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, HICON, MB_ICONERROR,
+            MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, WM_APP, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE, WM_DESTROY,
+            WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+            WNDCLASSEXW,
         },
     },
 };
@@ -60,11 +59,11 @@ use crate::{
     updater::{self, AvailableUpdate},
 };
 
-const CONTROL_CLASS: &str = "PasteFlow.NativeControl";
-const CONTROL_TITLE: &str = "PasteFlow Native Runtime";
-const MUTEX_NAME: &str = "Local\\PasteFlow.SingleInstance";
+const CONTROL_CLASS: &str = "FuckThePaste.NativeControl";
+const CONTROL_TITLE: &str = "FuckThePaste Native Runtime";
+const MUTEX_NAME: &str = "Local\\FuckThePaste.SingleInstance";
 const STARTUP_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const STARTUP_VALUE: &str = "PasteFlow";
+const STARTUP_VALUE: &str = "FuckThePaste";
 const CLIPBOARD_SETTINGS_KEY: &str = "Software\\Microsoft\\Clipboard";
 const HISTORY_VALUE: &str = "EnableClipboardHistory";
 const CLOUD_VALUE: &str = "EnableCloudClipboard";
@@ -122,7 +121,7 @@ impl NativeBridge {
         let (ready_tx, ready_rx) = mpsc::channel();
 
         thread::Builder::new()
-            .name("pasteflow-native-runtime".into())
+            .name("fuckthepaste-native-runtime".into())
             .spawn(move || unsafe {
                 let instance = GetModuleHandleW(null());
                 let class_name = wide(CONTROL_CLASS);
@@ -227,13 +226,6 @@ pub fn mark_panel_open(open: bool) {
     }
 }
 
-pub fn begin_window_drag(hwnd: HWND) {
-    unsafe {
-        ReleaseCapture();
-        SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
-    }
-}
-
 fn unix_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -251,7 +243,7 @@ struct HelperWindow {
 
 unsafe fn add_tray_icon(helper: &mut HelperWindow) {
     let mut data = tray_data(helper.hwnd, helper.icon);
-    put_text(&mut data.szTip, "PasteFlow · Win+V 剪贴板");
+    put_text(&mut data.szTip, "FuckThePaste · Win+V 剪贴板");
     helper.tray_added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
 }
 
@@ -260,7 +252,12 @@ unsafe fn show_tray_menu(helper: &mut HelperWindow) {
     if menu.is_null() {
         return;
     }
-    AppendMenuW(menu, MF_STRING, MENU_OPEN, wide("打开 PasteFlow").as_ptr());
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        MENU_OPEN,
+        wide("打开 FuckThePaste").as_ptr(),
+    );
     AppendMenuW(menu, MF_STRING, MENU_SETTINGS, wide("设置").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, MENU_EXIT, wide("退出").as_ptr());
@@ -570,7 +567,7 @@ fn install_keyboard_hook(hwnd: HWND) -> Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowsHookExW;
     let (ready_tx, ready_rx) = mpsc::channel();
     thread::Builder::new()
-        .name("pasteflow-win-v-hook".into())
+        .name("fuckthepaste-win-v-hook".into())
         .spawn(move || unsafe {
             HOOK_THREAD_ID.store(
                 windows_sys::Win32::System::Threading::GetCurrentThreadId(),
@@ -601,7 +598,7 @@ pub fn acquire_single_instance() -> Result<Option<HANDLE>> {
     let name = wide(MUTEX_NAME);
     let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     if handle.is_null() {
-        anyhow::bail!("无法创建 PasteFlow 单实例互斥量");
+        anyhow::bail!("无法创建 FuckThePaste 单实例互斥量");
     }
     let already_running = unsafe { GetLastError() } == 183;
     Ok((!already_running).then_some(handle))

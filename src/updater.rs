@@ -27,6 +27,8 @@ use crate::models::{UpdateAsset, UpdateRelease};
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const LEGACY_PORTABLE_ASSET: &str = "PasteFlow.exe";
+const PORTABLE_ASSET: &str = "FuckThePaste.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_DOWNLOAD_BYTES: usize = 80 * 1024 * 1024;
 
@@ -50,9 +52,16 @@ pub fn check() -> Result<Option<AvailableUpdate>> {
     if !is_newer(&remote, VERSION) {
         return Ok(None);
     }
-    let download = find_asset(&release.assets, "PasteFlow.exe")
-        .ok_or_else(|| anyhow!("新版本中没有 PasteFlow.exe"))?;
-    let checksum = find_asset(&release.assets, "PasteFlow.exe.sha256")
+    let (download, checksum_name) = if let Some(asset) = find_asset(&release.assets, PORTABLE_ASSET)
+    {
+        (asset, "FuckThePaste.exe.sha256")
+    } else if let Some(asset) = find_asset(&release.assets, LEGACY_PORTABLE_ASSET) {
+        // 让更名前的旧版本仍可读取兼容发布资产。
+        (asset, "PasteFlow.exe.sha256")
+    } else {
+        bail!("新版本中既没有 FuckThePaste.exe，也没有兼容的 PasteFlow.exe")
+    };
+    let checksum = find_asset(&release.assets, checksum_name)
         .ok_or_else(|| anyhow!("新版本中没有校验文件"))?;
     Ok(Some(AvailableUpdate {
         version: remote,
@@ -92,7 +101,7 @@ pub fn download_and_stage(update: &AvailableUpdate) -> Result<PathBuf> {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    let staged = dir.join(format!("PasteFlow-{safe_version}.exe"));
+    let staged = dir.join(format!("FuckThePaste-{safe_version}.exe"));
     let temp = staged.with_extension("download");
     {
         let mut file = File::create(&temp).context("创建更新文件失败")?;
@@ -110,7 +119,7 @@ pub fn launch_updater_and_exit(staged: &Path) -> Result<()> {
     let current = env::current_exe().context("无法定位当前程序")?;
     let updates = crate::db::default_data_dir().join("updates");
     fs::create_dir_all(&updates)?;
-    let updater = updates.join("PasteFlow-updater.exe");
+    let updater = updates.join("FuckThePaste-updater.exe");
     fs::copy(&current, &updater).context("无法准备更新程序")?;
     Command::new(&updater)
         .arg("--apply-update")
@@ -207,7 +216,7 @@ fn build_agent(proxy: Option<String>) -> ureq::Agent {
         .timeout_connect(Duration::from_secs(12))
         .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(30))
-        .user_agent(&format!("PasteFlow/{VERSION} (Windows)"));
+        .user_agent(&format!("FuckThePaste/{VERSION} (Windows)"));
     if let Some(raw) = proxy {
         if let Ok(proxy) = ureq::Proxy::new(&raw) {
             builder = builder.proxy(proxy);
@@ -430,7 +439,7 @@ pub fn cleanup_old_updates() {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".download") || name == "pasteflow-updater.exe" {
+        if name.ends_with(".download") || name == "fuckthepaste-updater.exe" {
             // The updater executable may still exist briefly after hand-off.
             // Failure is harmless; it will be removed on the next launch.
             let _ = fs::remove_file(entry.path());

@@ -1785,6 +1785,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuckthepaste"
+version = "1.2.3"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "chrono",
+ "gpui-kit",
+ "image",
+ "raw-window-handle",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+ "windows-sys 0.59.0",
+ "winresource",
+]
+
+[[package]]
 name = "futf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4916,25 +4935,6 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
-name = "pasteflow"
-version = "1.2.2"
-dependencies = [
- "anyhow",
- "async-channel",
- "chrono",
- "gpui-kit",
- "image",
- "raw-window-handle",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "ureq",
- "windows-sys 0.59.0",
- "winresource",
-]
 
 [[package]]
 name = "pastey"
