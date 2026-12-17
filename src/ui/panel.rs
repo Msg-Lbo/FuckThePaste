@@ -1,4 +1,3 @@
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
@@ -102,7 +101,7 @@ impl PanelView {
             filter: 0,
             scroll: UniformListScrollHandle::new(),
             menu_open: false,
-            activated_once: window.is_window_active(),
+            activated_once: true,
             notice: None,
             _subscriptions: vec![input_subscription, activation_subscription],
         };
@@ -356,6 +355,10 @@ impl PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A rendered panel is ready to react to the next deactivation. Setting
+        // this in `new` is racy because Windows may report the first activation
+        // just after the activation observer is installed.
+        self.activated_once = true;
         let palette = Palette::from_store(&self.store);
         let weak = cx.entity().downgrade();
         let count = self.rows.len();
@@ -444,12 +447,9 @@ impl Render for PanelView {
             .size_full()
             .overflow_hidden()
             .rounded_xl()
-            .border_1()
-            .border_color(palette.border)
             .bg(palette.bg)
             .text_color(palette.text)
             .font_family("Microsoft YaHei UI")
-            .shadow_2xl()
             .key_context("PasteflowPanel")
             .on_action(cx.listener(Self::close_action))
             .on_action(cx.listener(Self::paste_action))
@@ -816,6 +816,7 @@ fn render_card(
                                 .cursor_pointer()
                                 .hover(|style| style.bg(palette.card_hover))
                                 .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
                                     let _ = view_favorite.update(cx, |this, cx| {
                                         this.toggle_row_favorite(id, cx);
                                     });
@@ -843,6 +844,7 @@ fn render_card(
                                 .cursor_pointer()
                                 .hover(|style| style.bg(palette.card_hover))
                                 .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
                                     let _ = view_pin.update(cx, |this, cx| {
                                         this.toggle_row_pinned(id, cx);
                                     });
@@ -892,9 +894,6 @@ fn icon_button(
     palette: Palette,
     handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let handler = Rc::new(handler);
-    let parent_handler = handler.clone();
-    let child_handler = handler;
     div()
         .id(id)
         .size(px(30.))
@@ -905,18 +904,8 @@ fn icon_button(
         .cursor_pointer()
         .text_color(palette.icon)
         .hover(|style| style.bg(palette.card_hover).text_color(palette.text))
-        .on_click(move |event, window, cx| parent_handler(event, window, cx))
-        .child(
-            div()
-                .id((id, 1u64))
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_click(move |event, window, cx| child_handler(event, window, cx))
-                .child(icon(icon_bytes, palette.icon, 17.)),
-        )
+        .on_click(handler)
+        .child(icon(icon_bytes, palette.icon, 17.))
 }
 
 fn menu_button(

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod clipboard;
 mod db;
 mod models;
@@ -13,7 +15,11 @@ use gpui::{
     WindowOptions,
 };
 use gpui_kit as gpui;
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{
+    component::{Theme, ThemeMode},
+    Styled,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::CloseHandle;
 
 use crate::{
@@ -36,6 +42,18 @@ struct PanelWindow {
 struct SettingsWindow {
     window: gpui::AnyWindowHandle,
     view: Entity<SettingsView>,
+}
+
+struct Keeper;
+
+impl gpui::Render for Keeper {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div().size(px(1.))
+    }
 }
 
 struct RuntimeState {
@@ -112,6 +130,34 @@ fn main() {
                 panel_opening: false,
                 settings: None,
             });
+
+            // A hidden 1px GPUI window keeps the foreground executor alive
+            // when PasteFlow starts silently (--background) or after the
+            // popup has been destroyed. It is never shown or given focus.
+            let keeper = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(-10_000.), px(-10_000.)),
+                        size(px(1.), px(1.)),
+                    ))),
+                    titlebar: None,
+                    focus: false,
+                    show: false,
+                    kind: WindowKind::PopUp,
+                    is_resizable: false,
+                    is_minimizable: false,
+                    is_movable: false,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| Keeper),
+            );
+            cx.spawn(async move |cx| {
+                if let Ok((_window, _view)) = keeper.await {
+                    cx.update(|cx| cx.refresh_windows());
+                }
+            })
+            .detach();
 
             let event_receiver = bridge.events.clone();
             cx.spawn(async move |cx| {
@@ -218,11 +264,18 @@ fn open_panel(
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
-            window_background: gpui::WindowBackgroundAppearance::Opaque,
+            window_background: gpui::WindowBackgroundAppearance::Transparent,
             ..Default::default()
         },
         cx,
-        move |window, cx| cx.new(|cx| PanelView::new(window, cx, store_for_view, sender_for_view)),
+        move |window, cx| {
+            if let Ok(handle) = window.window_handle() {
+                if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                    runtime::tune_popup_window(handle.hwnd.get() as _);
+                }
+            }
+            cx.new(|cx| PanelView::new(window, cx, store_for_view, sender_for_view))
+        },
     );
     cx.spawn(async move |cx| {
         let result = opening.await;
@@ -317,6 +370,7 @@ fn handle_app_event(cx: &mut App, event: AppEvent) {
         }
         AppEvent::ShowSettings => open_settings(cx),
         AppEvent::HidePanels => remove_panel(cx),
+        AppEvent::ForegroundLost => remove_panel(cx),
         AppEvent::ClipboardChanged(id) => {
             let panel = cx
                 .global::<RuntimeState>()
