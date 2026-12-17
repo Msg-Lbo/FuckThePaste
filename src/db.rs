@@ -122,6 +122,9 @@ impl Database {
         let (extra, _) = match filter {
             1 => (" AND favorite = 1", 0),
             2 => (" AND pinned = 1", 0),
+            3 => (" AND kind IN ('text', 'link')", 0),
+            4 => (" AND kind = 'image'", 0),
+            5 => (" AND kind = 'files'", 0),
             _ => ("", 0),
         };
         let sql = format!(
@@ -206,16 +209,6 @@ impl Database {
         Ok(self
             .conn
             .execute("DELETE FROM entries WHERE pinned=0 AND favorite=0", [])?)
-    }
-
-    pub fn stats(&self) -> Result<(i64, i64, i64)> {
-        self.conn
-            .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(favorite),0), COALESCE(SUM(pinned),0) FROM entries",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .map_err(Into::into)
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
