@@ -7,14 +7,17 @@ use std::{
         mpsc, Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
 use async_channel::{Receiver, Sender};
 use windows_sys::Win32::{
     Foundation::{GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO},
+    Graphics::{
+        Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute},
+        Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO},
+    },
     System::{
         DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
         LibraryLoader::GetModuleHandleW,
@@ -22,10 +25,11 @@ use windows_sys::Win32::{
             RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
             HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
         },
-        Threading::CreateMutexW,
+        Threading::{CreateMutexW, GetCurrentProcessId},
     },
     UI::{
-        HiDpi::GetDpiForSystem,
+        Controls::MARGINS,
+        HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
         },
@@ -36,13 +40,14 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
             DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
-            GetForegroundWindow, GetMessageW, GetWindowLongPtrW, LoadIconW, MessageBoxW,
-            PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassExW,
-            SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage,
-            UnhookWindowsHookEx, CREATESTRUCTW, HICON, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
-            MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-            WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_NCCREATE,
-            WM_NCDESTROY, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
+            GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
+            KillTimer, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, PostThreadMessageW,
+            RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenu,
+            TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, HICON, MB_ICONERROR,
+            MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, WM_APP, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CREATE, WM_DESTROY,
+            WM_KEYDOWN, WM_KEYUP, WM_NCCREATE, WM_NCDESTROY, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+            WNDCLASSEXW,
         },
     },
 };
@@ -62,6 +67,8 @@ const WM_APP_HOTKEY: u32 = WM_APP + 21;
 const WM_APP_TRAY: u32 = WM_APP + 22;
 const WM_APP_SECOND_INSTANCE: u32 = WM_APP + 23;
 const WM_APP_OPEN_SETTINGS: u32 = WM_APP + 24;
+const FOREGROUND_TIMER_ID: usize = 1;
+const FOREGROUND_TIMER_MS: u32 = 120;
 const MENU_OPEN: usize = 3001;
 const MENU_SETTINGS: usize = 3002;
 const MENU_EXIT: usize = 3003;
@@ -81,6 +88,7 @@ pub enum AppEvent {
     UpdateCheckFinished(Result<Option<AvailableUpdate>, String>),
     UpdateDownloadFinished(Result<std::path::PathBuf, String>),
     Quit,
+    ForegroundLost,
 }
 
 #[derive(Clone)]
@@ -130,6 +138,8 @@ impl NativeBridge {
                     sender: helper_sender.clone(),
                     icon: LoadIconW(instance, 1 as *const u16),
                     tray_added: false,
+                    ignore_foreground_until: Instant::now(),
+                    foreground_lost_sent: false,
                 });
                 let helper_ptr = Box::into_raw(helper);
                 let hwnd = CreateWindowExW(
@@ -203,6 +213,8 @@ struct HelperWindow {
     sender: Sender<AppEvent>,
     icon: HICON,
     tray_added: bool,
+    ignore_foreground_until: Instant,
+    foreground_lost_sent: bool,
 }
 
 unsafe fn add_tray_icon(helper: &mut HelperWindow) {
@@ -211,7 +223,7 @@ unsafe fn add_tray_icon(helper: &mut HelperWindow) {
     helper.tray_added = Shell_NotifyIconW(NIM_ADD, &data) != 0;
 }
 
-unsafe fn show_tray_menu(helper: &HelperWindow) {
+unsafe fn show_tray_menu(helper: &mut HelperWindow) {
     let menu = CreatePopupMenu();
     if menu.is_null() {
         return;
@@ -222,6 +234,7 @@ unsafe fn show_tray_menu(helper: &HelperWindow) {
     AppendMenuW(menu, MF_STRING, MENU_EXIT, wide("退出").as_ptr());
     let mut point: POINT = zeroed();
     GetCursorPos(&mut point);
+    let previous_target = GetForegroundWindow();
     SetForegroundWindow(helper.hwnd);
     let command = TrackPopupMenu(
         menu,
@@ -235,7 +248,7 @@ unsafe fn show_tray_menu(helper: &HelperWindow) {
     DestroyMenu(menu);
     PostMessageW(helper.hwnd, 0, 0, 0);
     match command {
-        MENU_OPEN => send_show_panel(&helper.sender),
+        MENU_OPEN => send_show_panel_for(helper, previous_target),
         MENU_SETTINGS => {
             let _ = helper.sender.send_blocking(AppEvent::ShowSettings);
         }
@@ -246,16 +259,25 @@ unsafe fn show_tray_menu(helper: &HelperWindow) {
     }
 }
 
-fn send_show_panel(sender: &Sender<AppEvent>) {
-    let target = unsafe { GetForegroundWindow() } as isize;
+fn send_show_panel(helper: &mut HelperWindow) {
+    send_show_panel_for(helper, unsafe { GetForegroundWindow() });
+}
+
+fn send_show_panel_for(helper: &mut HelperWindow, target_window: HWND) {
+    let target = target_window as isize;
     if target != 0 && target != HELPER_HWND.load(Ordering::SeqCst) {
         PASTE_TARGET.store(target, Ordering::SeqCst);
     }
-    let (x, y) = popup_position();
-    let _ = sender.send_blocking(AppEvent::ShowPanel { x, y });
+    // GPUI may lazily initialize the renderer for a newly created window.
+    // Long enough for the popup to acquire activation, while the GPUI
+    // activation observer still closes it immediately once rendered.
+    helper.ignore_foreground_until = Instant::now() + Duration::from_millis(15000);
+    helper.foreground_lost_sent = false;
+    let (x, y) = popup_position(target_window);
+    let _ = helper.sender.send_blocking(AppEvent::ShowPanel { x, y });
 }
 
-fn popup_position() -> (f32, f32) {
+fn popup_position(target_window: HWND) -> (f32, f32) {
     const WIDTH: f32 = 420.0;
     const HEIGHT: f32 = 640.0;
     unsafe {
@@ -264,17 +286,37 @@ fn popup_position() -> (f32, f32) {
         let monitor = MonitorFromPoint(cursor, 2);
         let mut info: MONITORINFO = zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
-        let dpi = GetDpiForSystem().max(96) as f32;
+        let dpi = if target_window.is_null() {
+            GetDpiForSystem()
+        } else {
+            GetDpiForWindow(target_window)
+        }
+        .max(96) as f32;
         let scale = 96.0 / dpi;
         if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let left = info.rcWork.left as f32 * scale;
+            let top = info.rcWork.top as f32 * scale;
             let right = info.rcWork.right as f32 * scale;
             let bottom = info.rcWork.bottom as f32 * scale;
-            (
-                (right - WIDTH - 12.0).max(0.0),
-                (bottom - HEIGHT - 12.0).max(0.0),
-            )
+            let cursor_x = cursor.x as f32 * scale;
+            let cursor_y = cursor.y as f32 * scale;
+            let gap = 18.0;
+            let margin = 8.0;
+            let max_x = (right - WIDTH - margin).max(left + margin);
+            let max_y = (bottom - HEIGHT - margin).max(top + margin);
+            let x = (cursor_x - WIDTH / 2.0).clamp(left + margin, max_x);
+            let y = if cursor_y + gap + HEIGHT <= bottom - margin {
+                cursor_y + gap
+            } else {
+                cursor_y - HEIGHT - gap
+            }
+            .clamp(top + margin, max_y);
+            (x, y)
         } else {
-            (800.0, 120.0)
+            (
+                (cursor.x as f32 * scale - WIDTH / 2.0).max(8.0),
+                (cursor.y as f32 * scale - HEIGHT - 18.0).max(8.0),
+            )
         }
     }
 }
@@ -302,6 +344,7 @@ unsafe extern "system" fn control_window_proc(
             helper.hwnd = hwnd;
             AddClipboardFormatListener(hwnd);
             add_tray_icon(helper);
+            SetTimer(hwnd, FOREGROUND_TIMER_ID, FOREGROUND_TIMER_MS, None);
             0
         }
         WM_CLIPBOARDUPDATE => {
@@ -315,11 +358,11 @@ unsafe extern "system" fn control_window_proc(
             0
         }
         WM_APP_HOTKEY => {
-            send_show_panel(&helper.sender);
+            send_show_panel(helper);
             0
         }
         WM_APP_SECOND_INSTANCE => {
-            send_show_panel(&helper.sender);
+            send_show_panel(helper);
             0
         }
         WM_APP_OPEN_SETTINGS => {
@@ -331,7 +374,25 @@ unsafe extern "system" fn control_window_proc(
             if mouse == 0x0202 || mouse == 0x0205 {
                 show_tray_menu(helper);
             } else if mouse == 0x0201 {
-                send_show_panel(&helper.sender);
+                send_show_panel(helper);
+            }
+            0
+        }
+        WM_TIMER if wparam == FOREGROUND_TIMER_ID => {
+            if Instant::now() >= helper.ignore_foreground_until {
+                let foreground = GetForegroundWindow();
+                let mut process_id = 0u32;
+                if !foreground.is_null() {
+                    GetWindowThreadProcessId(foreground, &mut process_id);
+                }
+                if process_id != GetCurrentProcessId() {
+                    if !helper.foreground_lost_sent {
+                        helper.foreground_lost_sent = true;
+                        let _ = helper.sender.send_blocking(AppEvent::ForegroundLost);
+                    }
+                } else {
+                    helper.foreground_lost_sent = false;
+                }
             }
             0
         }
@@ -346,6 +407,7 @@ unsafe extern "system" fn control_window_proc(
                 helper.tray_added = false;
             }
             RemoveClipboardFormatListener(hwnd);
+            KillTimer(hwnd, FOREGROUND_TIMER_ID);
             HELPER_HWND.store(0, Ordering::SeqCst);
             PostQuitMessage(0);
             0
@@ -662,6 +724,30 @@ pub fn paste_to_target(target: isize, delay: Duration) {
             size_of::<INPUT>() as i32,
         );
     });
+}
+
+pub fn tune_popup_window(hwnd: HWND) {
+    // GPUI removes the Windows 11 caption border for PopUp windows. Disable
+    // DWM non-client rendering too, otherwise the rectangular shadow surface
+    // can leak around the GPUI-rendered rounded corners.
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_DISABLED: i32 = 1;
+    let policy = DWMNCRP_DISABLED;
+    let margins = MARGINS {
+        cxLeftWidth: 0,
+        cxRightWidth: 0,
+        cyTopHeight: 0,
+        cyBottomHeight: 0,
+    };
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            &policy as *const _ as *const c_void,
+            size_of::<i32>() as u32,
+        );
+        DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
 }
 
 fn put_text(buffer: &mut [u16], value: &str) {
