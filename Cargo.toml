@@ -1,6 +1,6 @@
 [package]
 name = "pasteflow"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2021"
 description = "A fast, native Windows clipboard manager that takes over Win+V."
 repository = "https://github.com/Msg-Lbo/PasteFlow"
@@ -13,7 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
+async-channel = "2.5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+gpui-kit = "1.0.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
