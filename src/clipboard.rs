@@ -100,7 +100,7 @@ pub fn write(owner: HWND, item: &ClipItem) -> Result<()> {
     }
 
     match item.kind.as_str() {
-        "text" => {
+        "text" | "link" => {
             let text = item.content.as_deref().unwrap_or_default();
             set_global(CF_UNICODETEXT, &encode_wide_null(text))?;
             if let Some(html) = &item.html {

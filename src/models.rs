@@ -48,8 +48,9 @@ impl CapturedClip {
     pub fn text(text: String, html: Option<Vec<u8>>, rtf: Option<Vec<u8>>) -> Self {
         let hash = hash_parts(&["text", &text]);
         let preview = preview_text(&text, 140);
+        let kind = if is_link(&text) { "link" } else { "text" };
         Self {
-            kind: "text".into(),
+            kind: kind.into(),
             content: Some(text),
             image_png: None,
             html,
@@ -101,6 +102,12 @@ impl CapturedClip {
     }
 }
 
+fn is_link(text: &str) -> bool {
+    let value = text.trim();
+    (value.starts_with("https://") || value.starts_with("http://"))
+        && !value.chars().any(char::is_whitespace)
+}
+
 pub fn preview_text(value: &str, limit: usize) -> String {
     let compact = value.split_whitespace().collect::<Vec<_>>().join(" ");
     if compact.is_empty() {
@@ -142,11 +149,19 @@ pub struct UpdateRelease {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_text;
+    use super::{preview_text, CapturedClip};
 
     #[test]
     fn preview_compacts_whitespace_and_ellipsis() {
         assert_eq!(preview_text(" hello \n  world ", 20), "hello world");
         assert_eq!(preview_text("abcdefghijklmnopqrstuvwxyz", 5), "abcd…");
+    }
+
+    #[test]
+    fn standalone_http_urls_are_classified_as_links() {
+        let link = CapturedClip::text(" https://github.com/Msg-Lbo/PasteFlow ".into(), None, None);
+        assert_eq!(link.kind, "link");
+        let sentence = CapturedClip::text("visit https://github.com today".into(), None, None);
+        assert_eq!(sentence.kind, "text");
     }
 }
