@@ -13,35 +13,6 @@ fn main() {
         resource.set_icon(icon_path.to_string_lossy().as_ref());
         resource.set("ProductName", "PasteFlow");
         resource.set("FileDescription", "Fast native Windows clipboard manager");
-        let manifest_version = format!(
-            "{}.0",
-            env::var("CARGO_PKG_VERSION").expect("package version")
-        );
-        let manifest = format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{manifest_version}" processorArchitecture="*" name="PasteFlow" type="win32"/>
-  <description>Fast native Windows clipboard manager</description>
-  <dependency>
-    <dependentAssembly>
-      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
-        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
-    </dependentAssembly>
-  </dependency>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
-      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
-    </windowsSettings>
-  </application>
-  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-    <application>
-      <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}"/>
-    </application>
-  </compatibility>
-</assembly>"#,
-        );
-        resource.set_manifest(&manifest);
         resource
             .compile()
             .expect("compile Windows application resources");

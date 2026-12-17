@@ -51,7 +51,12 @@ impl Database {
         Ok(Self { conn })
     }
 
+    #[allow(dead_code)]
     pub fn capture(&self, clip: &CapturedClip) -> Result<i64> {
+        self.capture_with_limit(clip, 5000)
+    }
+
+    pub fn capture_with_limit(&self, clip: &CapturedClip, limit: i64) -> Result<i64> {
         let now = unix_now();
         let files_json = if clip.files.is_empty() {
             None
@@ -110,9 +115,9 @@ impl Database {
             "DELETE FROM entries
              WHERE favorite = 0 AND pinned = 0 AND id NOT IN (
                  SELECT id FROM entries WHERE favorite = 0 AND pinned = 0
-                 ORDER BY used_at DESC, id DESC LIMIT 5000
+                 ORDER BY used_at DESC, id DESC LIMIT ?1
              )",
-            [],
+            params![limit.max(1)],
         )?;
         Ok(id)
     }
@@ -209,6 +214,12 @@ impl Database {
         Ok(self
             .conn
             .execute("DELETE FROM entries WHERE pinned=0 AND favorite=0", [])?)
+    }
+
+    pub fn count(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
+            .map_err(Into::into)
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
