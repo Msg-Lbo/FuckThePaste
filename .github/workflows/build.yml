@@ -41,14 +41,24 @@ jobs:
       - name: Release build
         run: cargo build --release --locked
 
-      - name: Prepare portable package
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Prepare installer and portable package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/PasteFlow.exe dist/PasteFlow.exe
-          $hash = (Get-FileHash dist/PasteFlow.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content dist/PasteFlow.exe.sha256 "$hash  PasteFlow.exe" -NoNewline -Encoding ascii
-          Get-Content dist/PasteFlow.exe.sha256
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "installer\PasteFlow.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $portableHash = (Get-FileHash dist/PasteFlow.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content dist/PasteFlow.exe.sha256 "$portableHash  PasteFlow.exe" -NoNewline -Encoding ascii
+          $installer = "dist/PasteFlow-Setup-$version-x64.exe"
+          $installerHash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "$installer.sha256" "$installerHash  PasteFlow-Setup-$version-x64.exe" -NoNewline -Encoding ascii
+          Get-ChildItem dist | Select-Object Name,Length
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -57,6 +67,8 @@ jobs:
           path: |
             dist/PasteFlow.exe
             dist/PasteFlow.exe.sha256
+            dist/PasteFlow-Setup-*-x64.exe
+            dist/PasteFlow-Setup-*-x64.exe.sha256
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -67,5 +79,7 @@ jobs:
           files: |
             dist/PasteFlow.exe
             dist/PasteFlow.exe.sha256
+            dist/PasteFlow-Setup-*-x64.exe
+            dist/PasteFlow-Setup-*-x64.exe.sha256
           fail_on_unmatched_files: true
 

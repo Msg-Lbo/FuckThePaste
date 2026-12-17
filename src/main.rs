@@ -1,14 +1,52 @@
-#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
-
-mod app;
 mod clipboard;
 mod db;
 mod models;
+mod runtime;
+mod store;
+mod ui;
 mod updater;
 
-use std::process;
+use std::{process, time::Duration};
 
-use windows_sys::Win32::{Foundation::CloseHandle, System::LibraryLoader::GetModuleHandleW};
+use gpui::{
+    point, px, size, App, AppContext, Bounds, Entity, Global, KeyBinding, WindowBounds, WindowKind,
+    WindowOptions,
+};
+use gpui_kit as gpui;
+use gpui_kit::component::{Theme, ThemeMode};
+use windows_sys::Win32::Foundation::CloseHandle;
+
+use crate::{
+    runtime::{AppEvent, NativeBridge},
+    store::{SharedStore, SETTING_AUTO_UPDATE, SETTING_PASTE_AFTER_SELECT},
+    ui::{
+        panel::{
+            ClosePanel, CopySelected, DeleteSelected, FocusSearch, OpenSettings, PanelView,
+            PasteSelected, SelectNext, SelectPrevious, ToggleFavorite, TogglePinned,
+        },
+        settings::SettingsView,
+    },
+};
+
+struct PanelWindow {
+    window: gpui::AnyWindowHandle,
+    view: Entity<PanelView>,
+}
+
+struct SettingsWindow {
+    window: gpui::AnyWindowHandle,
+    view: Entity<SettingsView>,
+}
+
+struct RuntimeState {
+    store: SharedStore,
+    bridge: NativeBridge,
+    panel: Option<PanelWindow>,
+    panel_opening: bool,
+    settings: Option<SettingsWindow>,
+}
+
+impl Global for RuntimeState {}
 
 fn main() {
     if let Some(code) = updater::apply_update_if_requested() {
@@ -16,20 +54,14 @@ fn main() {
     }
 
     let background = std::env::args().any(|arg| arg == "--background");
-    let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
-
-    let instance_guard = match app::acquire_single_instance() {
+    let instance_guard = match runtime::acquire_single_instance() {
         Ok(Some(handle)) => handle,
         Ok(None) => {
-            app::bring_existing_to_front();
+            runtime::signal_existing_instance();
             process::exit(0);
         }
         Err(error) => {
-            app::show_error(
-                std::ptr::null_mut(),
-                "PasteFlow 无法启动",
-                &error.to_string(),
-            );
+            runtime::show_native_message("PasteFlow 无法启动", &error.to_string(), true);
             process::exit(1);
         }
     };
@@ -39,45 +71,322 @@ fn main() {
     let database = match db::Database::open(&data_dir.join("history.db")) {
         Ok(database) => database,
         Err(error) => {
-            app::show_error(
-                std::ptr::null_mut(),
+            runtime::show_native_message(
                 "PasteFlow 无法读取历史",
                 &format!("{}\n\n数据目录：{}", error, data_dir.display()),
+                true,
             );
             process::exit(1);
         }
     };
-
-    if let Err(error) = app::register_window_class(instance) {
-        app::show_error(
-            std::ptr::null_mut(),
-            "PasteFlow 无法启动",
-            &error.to_string(),
-        );
-        process::exit(1);
-    }
-
-    let application = Box::into_raw(Box::new(app::App::new(database)));
-    let window = match app::create_main_window(instance, application, !background) {
-        Ok(window) => window,
+    let store = SharedStore::new(database, data_dir);
+    let bridge = match NativeBridge::start(store.clone()) {
+        Ok(bridge) => bridge,
         Err(error) => {
-            unsafe {
-                drop(Box::from_raw(application));
-            }
-            app::show_error(
-                std::ptr::null_mut(),
-                "PasteFlow 无法启动",
-                &error.to_string(),
-            );
+            runtime::show_native_message("PasteFlow 无法启动后台服务", &error.to_string(), true);
             process::exit(1);
         }
     };
+    let bridge_for_app = bridge.clone();
 
-    let code = app::run_message_loop(window);
-    unsafe {
-        if !instance_guard.is_null() {
+    gpui_kit::application()
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            Theme::change(
+                if store.setting(store::SETTING_THEME).as_deref() == Some("light") {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                },
+                None,
+                cx,
+            );
+            bind_keys(cx);
+
+            cx.set_global(RuntimeState {
+                store: store.clone(),
+                bridge: bridge_for_app.clone(),
+                panel: None,
+                panel_opening: false,
+                settings: None,
+            });
+
+            let event_receiver = bridge.events.clone();
+            cx.spawn(async move |cx| {
+                while let Ok(event) = event_receiver.recv().await {
+                    cx.update(|cx| handle_app_event(cx, event));
+                }
+            })
+            .detach();
+
+            cx.on_window_closed(|cx, window_id| {
+                let state = cx.global_mut::<RuntimeState>();
+                if state
+                    .panel
+                    .as_ref()
+                    .is_some_and(|panel| panel.window.window_id() == window_id)
+                {
+                    state.panel = None;
+                }
+                if state
+                    .settings
+                    .as_ref()
+                    .is_some_and(|settings| settings.window.window_id() == window_id)
+                {
+                    state.settings = None;
+                }
+            })
+            .detach();
+
+            if store.setting_bool(SETTING_AUTO_UPDATE, true) {
+                let sender = bridge.sender.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(6));
+                    runtime::run_update_check(sender);
+                });
+            }
+
+            if !background {
+                let store = cx.global::<RuntimeState>().store.clone();
+                let sender = cx.global::<RuntimeState>().bridge.sender.clone();
+                let bounds = popup_bounds(cx);
+                open_panel(cx, store, sender, bounds);
+            }
+        });
+
+    if !instance_guard.is_null() {
+        unsafe {
             CloseHandle(instance_guard);
         }
     }
-    process::exit(code);
+}
+
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", ClosePanel, Some("PasteflowPanel")),
+        KeyBinding::new("enter", PasteSelected, Some("PasteflowPanel")),
+        KeyBinding::new("up", SelectPrevious, Some("PasteflowPanel")),
+        KeyBinding::new("down", SelectNext, Some("PasteflowPanel")),
+        KeyBinding::new("ctrl-c", CopySelected, Some("PasteflowPanel")),
+        KeyBinding::new("ctrl-f", FocusSearch, Some("PasteflowPanel")),
+        KeyBinding::new("ctrl-d", ToggleFavorite, Some("PasteflowPanel")),
+        KeyBinding::new("ctrl-p", TogglePinned, Some("PasteflowPanel")),
+        KeyBinding::new("delete", DeleteSelected, Some("PasteflowPanel")),
+        KeyBinding::new("ctrl-comma", OpenSettings, Some("PasteflowPanel")),
+    ]);
+}
+
+fn popup_bounds(cx: &App) -> Bounds<gpui::Pixels> {
+    let display = cx.primary_display();
+    display
+        .map(|display| {
+            let bounds = display.bounds();
+            let width = px(420.);
+            let height = px(640.);
+            Bounds::new(
+                point(
+                    bounds.right() - width - px(12.),
+                    bounds.bottom() - height - px(12.),
+                ),
+                size(width, height),
+            )
+        })
+        .unwrap_or_else(|| Bounds::new(point(px(800.), px(120.)), size(px(420.), px(640.))))
+}
+
+fn open_panel(
+    cx: &mut App,
+    store: SharedStore,
+    sender: async_channel::Sender<AppEvent>,
+    bounds: Bounds<gpui::Pixels>,
+) {
+    if cx.global::<RuntimeState>().panel.is_some() || cx.global::<RuntimeState>().panel_opening {
+        return;
+    }
+    cx.global_mut::<RuntimeState>().panel_opening = true;
+    let store_for_view = store.clone();
+    let sender_for_view = sender.clone();
+    let opening = gpui_kit::open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            focus: true,
+            show: true,
+            kind: WindowKind::PopUp,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            window_background: gpui::WindowBackgroundAppearance::Opaque,
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| PanelView::new(window, cx, store_for_view, sender_for_view)),
+    );
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| {
+            cx.global_mut::<RuntimeState>().panel_opening = false;
+            match result {
+                Ok((window, view)) => {
+                    cx.global_mut::<RuntimeState>().panel = Some(PanelWindow { window, view });
+                    cx.activate(true);
+                }
+                Err(error) => {
+                    runtime::show_native_message(
+                        "无法打开 PasteFlow 面板",
+                        &error.to_string(),
+                        true,
+                    );
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+fn open_settings(cx: &mut App) {
+    if let Some(settings) = cx.global::<RuntimeState>().settings.as_ref() {
+        let handle = settings.window;
+        let view = settings.view.clone();
+        view.update(cx, |view, cx| view.refresh(cx));
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    remove_panel(cx);
+    let store = cx.global::<RuntimeState>().store.clone();
+    let sender = cx.global::<RuntimeState>().bridge.sender.clone();
+    let bounds = WindowBounds::centered(None, size(px(900.), px(620.)), cx);
+    let opening = gpui_kit::open_window(
+        WindowOptions {
+            window_bounds: Some(bounds),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("PasteFlow 设置".into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            kind: WindowKind::Normal,
+            is_resizable: true,
+            is_minimizable: true,
+            window_min_size: Some(size(px(760.), px(540.))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| SettingsView::new(window, cx, store, sender)),
+    );
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| match result {
+            Ok((window, view)) => {
+                cx.global_mut::<RuntimeState>().settings = Some(SettingsWindow { window, view });
+                cx.activate(true);
+            }
+            Err(error) => {
+                runtime::show_native_message("无法打开设置窗口", &error.to_string(), true);
+            }
+        });
+    })
+    .detach();
+}
+
+fn remove_panel(cx: &mut App) {
+    if let Some(panel) = cx.global_mut::<RuntimeState>().panel.take() {
+        let _ = panel
+            .window
+            .update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+fn handle_app_event(cx: &mut App, event: AppEvent) {
+    match event {
+        AppEvent::ShowPanel { x, y } => {
+            if cx.global::<RuntimeState>().panel.is_some()
+                || cx.global::<RuntimeState>().panel_opening
+            {
+                remove_panel(cx);
+                return;
+            }
+            let store = cx.global::<RuntimeState>().store.clone();
+            let sender = cx.global::<RuntimeState>().bridge.sender.clone();
+            let bounds = Bounds::new(
+                point(px(x.max(8.)), px(y.max(8.))),
+                size(px(420.), px(640.)),
+            );
+            open_panel(cx, store, sender, bounds);
+        }
+        AppEvent::ShowSettings => open_settings(cx),
+        AppEvent::HidePanels => remove_panel(cx),
+        AppEvent::ClipboardChanged(id) => {
+            let panel = cx
+                .global::<RuntimeState>()
+                .panel
+                .as_ref()
+                .map(|panel| panel.view.clone());
+            if let Some(view) = panel {
+                view.update(cx, |view, cx| view.reload(Some(id), cx));
+            }
+            let settings = cx
+                .global::<RuntimeState>()
+                .settings
+                .as_ref()
+                .map(|settings| settings.view.clone());
+            if let Some(view) = settings {
+                view.update(cx, |view, cx| view.refresh(cx));
+            }
+        }
+        AppEvent::PasteSelected(id) => paste_item(cx, id),
+        AppEvent::UpdateCheckFinished(result) => {
+            let settings = cx
+                .global::<RuntimeState>()
+                .settings
+                .as_ref()
+                .map(|settings| settings.view.clone());
+            if let Some(view) = settings {
+                view.update(cx, |view, cx| view.update_result(result, cx));
+            } else if let Ok(Some(update)) = result {
+                runtime::show_native_message(
+                    "PasteFlow 有新版本",
+                    &format!(
+                        "发现 v{}。打开“设置 → 更新与关于”即可下载并安装。",
+                        update.version
+                    ),
+                    false,
+                );
+            }
+        }
+        AppEvent::UpdateDownloadFinished(result) => {
+            let settings = cx
+                .global::<RuntimeState>()
+                .settings
+                .as_ref()
+                .map(|settings| settings.view.clone());
+            if let Some(view) = settings {
+                view.update(cx, |view, cx| view.download_result(result, cx));
+            }
+        }
+        AppEvent::Quit => {
+            cx.global::<RuntimeState>().bridge.shutdown();
+            cx.quit();
+        }
+    }
+}
+
+fn paste_item(cx: &mut App, id: i64) {
+    let store = cx.global::<RuntimeState>().store.clone();
+    let Ok(Some(item)) = store.get(id) else {
+        return;
+    };
+    store.ignore_next_clipboard();
+    if clipboard::write(std::ptr::null_mut(), &item).is_err() {
+        return;
+    }
+    let _ = store.touch(id);
+    remove_panel(cx);
+    if store.setting_bool(SETTING_PASTE_AFTER_SELECT, true) {
+        runtime::paste_to_target(
+            NativeBridge::paste_target() as isize,
+            Duration::from_millis(85),
+        );
+    }
 }
