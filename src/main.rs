@@ -71,7 +71,11 @@ fn main() {
         process::exit(code);
     }
 
-    let background = std::env::args().any(|arg| arg == "--background");
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = run_shortcut_cli(&args) {
+        process::exit(code);
+    }
+    let background = args.iter().any(|arg| arg == "--background");
     let instance_guard = match runtime::acquire_single_instance() {
         Ok(Some(handle)) => handle,
         Ok(None) => {
@@ -98,6 +102,10 @@ fn main() {
         }
     };
     let store = SharedStore::new(database, data_dir);
+    if let Err(error) = runtime::enforce_shortcut_mode(&store) {
+        runtime::show_native_message("PasteFlow 无法应用快捷键模式", &error.to_string(), true);
+        process::exit(1);
+    }
     let bridge = match NativeBridge::start(store.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -175,6 +183,7 @@ fn main() {
                     .is_some_and(|panel| panel.window.window_id() == window_id)
                 {
                     state.panel = None;
+                    runtime::mark_panel_open(false);
                 }
                 if state
                     .settings
@@ -207,6 +216,27 @@ fn main() {
             CloseHandle(instance_guard);
         }
     }
+}
+
+fn run_shortcut_cli(args: &[String]) -> Option<i32> {
+    let requested = if args.iter().any(|arg| arg == "--restore-native-clipboard") {
+        Some(false)
+    } else {
+        args.windows(2)
+            .find(|pair| pair[0] == "--set-shortcut-mode")
+            .and_then(|pair| match pair[1].as_str() {
+                "replace" => Some(true),
+                "isolate" => Some(false),
+                _ => None,
+            })
+    }?;
+    let data_dir = db::default_data_dir();
+    let database = db::Database::open(&data_dir.join("history.db")).ok()?;
+    let store = SharedStore::new(database, data_dir);
+    Some(match runtime::set_shortcut_mode(&store, requested) {
+        Ok(()) => 0,
+        Err(_) => 1,
+    })
 }
 
 fn bind_keys(cx: &mut App) {
@@ -261,7 +291,7 @@ fn open_panel(
             focus: true,
             show: true,
             kind: WindowKind::PopUp,
-            is_movable: false,
+            is_movable: true,
             is_resizable: false,
             is_minimizable: false,
             window_background: gpui::WindowBackgroundAppearance::Transparent,
@@ -274,6 +304,7 @@ fn open_panel(
                     runtime::tune_popup_window(handle.hwnd.get() as _);
                 }
             }
+            window.activate_window();
             cx.new(|cx| PanelView::new(window, cx, store_for_view, sender_for_view))
         },
     );
@@ -283,10 +314,12 @@ fn open_panel(
             cx.global_mut::<RuntimeState>().panel_opening = false;
             match result {
                 Ok((window, view)) => {
+                    runtime::mark_panel_open(true);
                     cx.global_mut::<RuntimeState>().panel = Some(PanelWindow { window, view });
                     cx.activate(true);
                 }
                 Err(error) => {
+                    runtime::mark_panel_open(false);
                     runtime::show_native_message(
                         "无法打开 PasteFlow 面板",
                         &error.to_string(),
@@ -345,6 +378,7 @@ fn open_settings(cx: &mut App) {
 
 fn remove_panel(cx: &mut App) {
     if let Some(panel) = cx.global_mut::<RuntimeState>().panel.take() {
+        runtime::mark_panel_open(false);
         let _ = panel
             .window
             .update(cx, |_, window, _| window.remove_window());

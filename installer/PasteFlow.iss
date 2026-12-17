@@ -2,7 +2,7 @@
 #define MyAppPublisher "Msg-Lbo"
 #define MyAppExeName "PasteFlow.exe"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.1"
+  #define MyAppVersion "1.2.2"
 #endif
 
 [Setup]
@@ -55,3 +55,6 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--background"; Description: "启动 PasteFlow"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-native-clipboard"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreNativeClipboardSettings"

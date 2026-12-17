@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local};
 use gpui::{
     div, img, px, uniform_list, AnyElement, Context, Entity, Focusable, FontWeight,
-    InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window,
+    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_kit as gpui;
 use gpui_kit::{
@@ -12,11 +12,12 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     prelude::*,
 };
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{
     clipboard,
     models::ClipRow,
-    runtime::AppEvent,
+    runtime::{self, AppEvent},
     store::SharedStore,
     ui::theme::{
         icon, Palette, ICON_CLIPBOARD, ICON_FOLDER, ICON_GRID, ICON_IMAGE, ICON_LINK, ICON_MORE,
@@ -469,6 +470,13 @@ impl Render for PanelView {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        if let Ok(handle) = window.window_handle() {
+                            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                                runtime::begin_window_drag(handle.hwnd.get() as _);
+                            }
+                        }
+                    })
                     .child(
                         div()
                             .size(px(34.))
@@ -903,6 +911,7 @@ fn icon_button(
         .justify_center()
         .cursor_pointer()
         .text_color(palette.icon)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .hover(|style| style.bg(palette.card_hover).text_color(palette.text))
         .on_click(handler)
         .child(icon(icon_bytes, palette.icon, 17.))

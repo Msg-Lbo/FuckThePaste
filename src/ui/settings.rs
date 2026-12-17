@@ -40,6 +40,7 @@ pub struct SettingsView {
     auto_update: bool,
     paste_after_select: bool,
     paused: bool,
+    replace_clipboard: bool,
     history_count: i64,
     history_limit: i64,
     checking: bool,
@@ -70,6 +71,8 @@ impl SettingsView {
             auto_update: store.setting_bool(SETTING_AUTO_UPDATE, true),
             paste_after_select: store.setting_bool(SETTING_PASTE_AFTER_SELECT, true),
             paused: store.capture_paused(),
+            replace_clipboard: store.setting(runtime::SETTING_SHORTCUT_MODE).as_deref()
+                == Some(runtime::SHORTCUT_MODE_REPLACE),
             history_count: store.count(),
             history_limit: store.setting_i64(SETTING_HISTORY_LIMIT, 5000),
             store,
@@ -87,6 +90,11 @@ impl SettingsView {
         self.auto_update = self.store.setting_bool(SETTING_AUTO_UPDATE, true);
         self.paste_after_select = self.store.setting_bool(SETTING_PASTE_AFTER_SELECT, true);
         self.paused = self.store.capture_paused();
+        self.replace_clipboard = self
+            .store
+            .setting(runtime::SETTING_SHORTCUT_MODE)
+            .as_deref()
+            == Some(runtime::SHORTCUT_MODE_REPLACE);
         self.history_count = self.store.count();
         self.history_limit = self.store.setting_i64(SETTING_HISTORY_LIMIT, 5000);
         cx.notify();
@@ -220,12 +228,98 @@ impl Render for SettingsView {
         let auto_update_view = weak.clone();
         let paste_view = weak.clone();
         let paused_view = weak.clone();
+        let isolate_view = weak.clone();
+        let replace_view = weak.clone();
 
         let content = match self.section {
             Section::General => div()
                 .flex()
                 .flex_col()
                 .gap_4()
+                .child(
+                    div()
+                        .p_5()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.card)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Win+V 工作方式"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(palette.muted)
+                                .child("可以选择只隔离系统快捷键，也可以禁用 Windows 自带剪贴板历史，由 PasteFlow 独占 Win+V。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_3()
+                                .child(shortcut_mode_choice(
+                                    "隔离系统快捷键",
+                                    "不修改 Windows 设置；通过键盘钩子拦截并隔离 Win+V。",
+                                    "isolate",
+                                    !self.replace_clipboard,
+                                    palette,
+                                    move |window, cx| {
+                                        let _ = isolate_view.update(cx, |this, cx| {
+                                            match runtime::set_shortcut_mode(&this.store, false) {
+                                                Ok(()) => {
+                                                    this.replace_clipboard = false;
+                                                    this.status = Some((
+                                                        "已切换为隔离系统快捷键".into(),
+                                                        Instant::now(),
+                                                    ));
+                                                }
+                                                Err(error) => {
+                                                    this.status = Some((
+                                                        format!("切换失败：{error}"),
+                                                        Instant::now(),
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                        let _ = window;
+                                    },
+                                ))
+                                .child(shortcut_mode_choice(
+                                    "替换系统剪贴板",
+                                    "关闭 Windows 剪贴板历史与云同步，由 PasteFlow 完全接管 Win+V。",
+                                    "replace",
+                                    self.replace_clipboard,
+                                    palette,
+                                    move |window, cx| {
+                                        let _ = replace_view.update(cx, |this, cx| {
+                                            match runtime::set_shortcut_mode(&this.store, true) {
+                                                Ok(()) => {
+                                                    this.replace_clipboard = true;
+                                                    this.status = Some((
+                                                        "已替换系统剪贴板；Windows 自带历史与云同步已关闭".into(),
+                                                        Instant::now(),
+                                                    ));
+                                                }
+                                                Err(error) => {
+                                                    this.status = Some((
+                                                        format!("替换失败：{error}"),
+                                                        Instant::now(),
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                        let _ = window;
+                                    },
+                                )),
+                        ),
+                )
                 .child(setting_card(
                     "开机自动启动",
                     "登录 Windows 后在后台静默运行，不主动弹出窗口。",
@@ -902,6 +996,62 @@ fn theme_choice(
         .child(
             div()
                 .text_size(px(12.))
+                .text_color(palette.muted)
+                .child(description),
+        )
+}
+
+fn shortcut_mode_choice(
+    title: &'static str,
+    description: &'static str,
+    id: &'static str,
+    active: bool,
+    palette: Palette,
+    handler: impl Fn(&mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .min_h(px(86.))
+        .p_4()
+        .rounded_xl()
+        .border_1()
+        .border_color(if active {
+            palette.accent
+        } else {
+            palette.border
+        })
+        .bg(if active {
+            palette.accent_soft
+        } else {
+            palette.bg_elevated
+        })
+        .flex()
+        .flex_col()
+        .gap_2()
+        .cursor_pointer()
+        .on_click(move |_, window, cx| handler(window, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(10.)).rounded_full().bg(if active {
+                    palette.accent
+                } else {
+                    palette.border
+                }))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
                 .text_color(palette.muted)
                 .child(description),
         )
