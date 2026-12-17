@@ -1,6 +1,6 @@
 [package]
 name = "pasteflow"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
 description = "A fast, native Windows clipboard manager that takes over Win+V."
 repository = "https://github.com/Msg-Lbo/PasteFlow"

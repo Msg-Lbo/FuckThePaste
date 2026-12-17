@@ -41,12 +41,8 @@ pub struct AvailableUpdate {
 pub fn check() -> Result<Option<AvailableUpdate>> {
     let api_url = REPOSITORY.replacen("https://github.com/", "https://api.github.com/repos/", 1)
         + "/releases/latest";
-    let agent = agent();
-    let response = agent
-        .get(&api_url)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .with_context(|| format!("请求更新信息失败: {api_url}"))?;
+    let response =
+        request(&api_url, Some("application/vnd.github+json")).context("请求更新信息失败")?;
     let release: UpdateRelease = response
         .into_json()
         .context("GitHub 返回了无法解析的版本信息")?;
@@ -69,8 +65,7 @@ pub fn check() -> Result<Option<AvailableUpdate>> {
 pub fn download_and_stage(update: &AvailableUpdate) -> Result<PathBuf> {
     let dir = crate::db::default_data_dir().join("updates");
     fs::create_dir_all(&dir).context("创建更新目录失败")?;
-    let agent = agent();
-    let checksum_text = download_text(&agent, &update.checksum_url)?;
+    let checksum_text = download_text(&update.checksum_url)?;
     let expected = checksum_text
         .split_whitespace()
         .next()
@@ -80,10 +75,7 @@ pub fn download_and_stage(update: &AvailableUpdate) -> Result<PathBuf> {
         bail!("更新校验文件格式无效");
     }
 
-    let response = agent
-        .get(&update.download_url)
-        .call()
-        .context("下载更新失败")?;
+    let response = request(&update.download_url, None).context("下载更新失败")?;
     let mut reader = response.into_reader().take((MAX_DOWNLOAD_BYTES + 1) as u64);
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes).context("读取更新文件失败")?;
@@ -210,13 +202,13 @@ fn process_is_running(pid: u32) -> bool {
     state == WAIT_TIMEOUT
 }
 
-fn agent() -> ureq::Agent {
+fn build_agent(proxy: Option<String>) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(12))
         .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(30))
         .user_agent(&format!("PasteFlow/{VERSION} (Windows)"));
-    if let Some(raw) = configured_proxy() {
+    if let Some(raw) = proxy {
         if let Ok(proxy) = ureq::Proxy::new(&raw) {
             builder = builder.proxy(proxy);
         }
@@ -224,11 +216,38 @@ fn agent() -> ureq::Agent {
     builder.build()
 }
 
-fn download_text(agent: &ureq::Agent, url: &str) -> Result<String> {
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| anyhow!("下载更新校验信息失败：{error}"))?;
+fn request(url: &str, accept: Option<&str>) -> Result<ureq::Response> {
+    let proxy = configured_proxy();
+    let proxied_agent = build_agent(proxy.clone());
+    let first = send(&proxied_agent, url, accept);
+    match (first, proxy.is_some()) {
+        (Ok(response), _) => Ok(response),
+        (Err(error), false) => Err(anyhow!("{error}")),
+        (Err(proxy_error), true) => {
+            let direct_agent = build_agent(None);
+            send(&direct_agent, url, accept).map_err(|direct_error| {
+                anyhow!("代理请求失败（{proxy_error}），直连也失败（{direct_error}）")
+            })
+        }
+    }
+}
+
+fn send(
+    agent: &ureq::Agent,
+    url: &str,
+    accept: Option<&str>,
+) -> std::result::Result<ureq::Response, Box<ureq::Error>> {
+    let request = agent.get(url);
+    let request = if let Some(accept) = accept {
+        request.set("Accept", accept)
+    } else {
+        request
+    };
+    request.call().map_err(Box::new)
+}
+
+fn download_text(url: &str) -> Result<String> {
+    let response = request(url, None).context("下载更新校验信息失败")?;
     let mut text = String::new();
     response
         .into_reader()
