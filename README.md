@@ -88,6 +88,7 @@ PasteFlow 自身不会上传数据库。不过，无论内容是否被 PasteFlow
 - 每次启动后会在后台检查一次 GitHub 最新 Release。
 - 发现新版本时通过托盘气泡提醒；也可以在托盘菜单或主界面右上角 `…` 中选择“检查更新”。
 - 更新安装包只从本仓库的 GitHub Release 下载。
+- 下载器遵循 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量和 Windows“Internet 选项”中的系统代理。
 - 必须先通过 Release 中 `PasteFlow.exe.sha256` 的 SHA-256 校验，才会启动更新程序。
 - 更新器运行在独立临时副本中，等待主程序退出后替换原路径，再以 `--background` 重新启动。
 
