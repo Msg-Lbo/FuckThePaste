@@ -12,9 +12,9 @@ use crate::{
 };
 use chrono::{DateTime, Local};
 use gpui::{
-    div, img, px, uniform_list, AnyElement, Context, Entity, Focusable, FontWeight,
-    InteractiveElement, IntoElement, ObjectFit, ParentElement, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window,
+    div, img, px, uniform_list, Animation, AnimationExt as _, AnyElement, Context, Entity,
+    Focusable, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_kit as gpui;
 use gpui_kit::{
@@ -348,6 +348,11 @@ impl PanelView {
                     });
                 },
             ))
+            .with_animation(
+                "more-menu-enter",
+                Animation::new(Duration::from_millis(130)),
+                |menu, delta| menu.opacity(delta).top(px(42. + 6. * (1. - delta))),
+            )
             .into_any_element()
     }
 }
@@ -445,7 +450,7 @@ impl Render for PanelView {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .rounded_xl()
+            .rounded_2xl()
             .bg(palette.bg)
             .text_color(palette.text)
             .font_family("Microsoft YaHei UI")
@@ -679,6 +684,11 @@ impl Render for PanelView {
                 )
                 .child(self.render_menu(palette, cx))
             })
+            .with_animation(
+                "clipboard-panel-enter",
+                Animation::new(Duration::from_millis(170)),
+                |panel, delta| panel.opacity(delta).top(px((1. - delta) * 10.)),
+            )
     }
 }
 
