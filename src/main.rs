@@ -348,7 +348,9 @@ fn open_settings(cx: &mut App) {
     remove_panel(cx);
     let store = cx.global::<RuntimeState>().store.clone();
     let sender = cx.global::<RuntimeState>().bridge.sender.clone();
-    let bounds = WindowBounds::centered(None, size(px(900.), px(620.)), cx);
+    // 侧栏 196px + 内容区左右留白 60px + 内容最大宽度 760px。
+    // 初始窗口必须覆盖完整内容，不能让右侧控件在首次打开时被裁切。
+    let bounds = WindowBounds::centered(None, size(px(1040.), px(680.)), cx);
     let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(bounds),
@@ -360,7 +362,7 @@ fn open_settings(cx: &mut App) {
             kind: WindowKind::Normal,
             is_resizable: true,
             is_minimizable: true,
-            window_min_size: Some(size(px(760.), px(540.))),
+            window_min_size: Some(size(px(1000.), px(580.))),
             ..Default::default()
         },
         cx,
@@ -390,9 +392,22 @@ fn remove_panel(cx: &mut App) {
     }
 }
 
+fn remove_settings(cx: &mut App) {
+    if let Some(settings) = cx.global_mut::<RuntimeState>().settings.take() {
+        let _ = settings
+            .window
+            .update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 fn handle_app_event(cx: &mut App, event: AppEvent) {
     match event {
         AppEvent::ShowPanel { x, y } => {
+            // 设置窗与剪贴板弹层同时存在时，部分 DPI 环境会重复计算第二个
+            // GPUI 窗口的缩放因子。呼出前关闭设置窗，保持面板尺寸稳定。
+            if cx.global::<RuntimeState>().settings.is_some() {
+                remove_settings(cx);
+            }
             if cx.global::<RuntimeState>().panel.is_some()
                 || cx.global::<RuntimeState>().panel_opening
             {

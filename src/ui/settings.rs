@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use gpui::{div, px, rgb, Context, FontWeight, IntoElement, ParentElement, Window};
+use gpui::{
+    div, px, rgb, Animation, AnimationExt as _, Context, FontWeight, IntoElement, ParentElement,
+    Window,
+};
 use gpui_kit as gpui;
 use gpui_kit::{
     base::Disableable,
@@ -769,6 +772,12 @@ impl Render for SettingsView {
             .as_ref()
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(12))
             .map(|(text, _)| text.clone());
+        let section_id = match self.section {
+            Section::General => 0u64,
+            Section::Appearance => 1,
+            Section::Storage => 2,
+            Section::Update => 3,
+        };
 
         div()
             .size_full()
@@ -865,7 +874,18 @@ impl Render for SettingsView {
                             .flex_1()
                             .overflow_y_scroll()
                             .p(px(30.))
-                            .child(div().max_w(px(680.)).child(content)),
+                            .child(
+                                div()
+                                    .max_w(px(760.))
+                                    .with_animation(
+                                        ("settings-section", section_id),
+                                        Animation::new(Duration::from_millis(140)),
+                                        |section, delta| {
+                                            section.opacity(delta).top(px((1. - delta) * 6.))
+                                        },
+                                    )
+                                    .child(content),
+                            ),
                     ),
             )
             .when(status.is_some(), |root| {

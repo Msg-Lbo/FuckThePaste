@@ -1,6 +1,6 @@
 [package]
 name = "fuckthepaste"
-version = "1.2.4"
+version = "1.2.5"
 edition = "2021"
 description = "一款基于 GPUI 的 Windows 原生剪贴板管理器，接管 Win+V，支持收藏、置顶、搜索、常驻托盘、安装包和中文在线更新。"
 repository = "https://github.com/Msg-Lbo/FuckThePaste"
