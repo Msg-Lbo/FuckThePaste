@@ -289,9 +289,18 @@ fn open_panel(
     cx.global_mut::<RuntimeState>().panel_opening = true;
     let store_for_view = store.clone();
     let sender_for_view = sender.clone();
+    let display_id = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&bounds.center()))
+        .map(|display| display.id())
+        .or_else(|| cx.primary_display().map(|display| display.id()));
     let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // GPUI 默认按主显示器校验 window_bounds；不指定目标显示器时，
+            // 第二块屏幕上的坐标会被误判为越界并回退到主屏默认大窗口。
+            display_id,
             titlebar: None,
             focus: true,
             show: true,

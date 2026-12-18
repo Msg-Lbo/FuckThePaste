@@ -12,6 +12,12 @@ FuckThePaste 是一个面向 Windows 10/11 的原生剪贴板管理器。它常�
 
 ## v1.2 重构
 
+### v1.2.6 双屏与多 DPI 定位
+
+- 剪贴板弹层创建时显式绑定鼠标所在显示器的 `DisplayId`。
+- 第二块屏幕无论位于主屏左侧、右侧或使用不同缩放比例，都不会再回落到主屏。
+- 弹层的 420×640 逻辑尺寸由目标显示器独立换算，避免尺寸被放大。
+
 ### v1.2.5 设置布局与轻量动效
 
 - 设置窗口初始尺寸调整为 1040×680，最小宽度 1000，右侧控件与提示完整显示。
@@ -89,7 +95,7 @@ FuckThePaste 是一个面向 Windows 10/11 的原生剪贴板管理器。它常�
 建议从 [最新 Release](https://github.com/Msg-Lbo/FuckThePaste/releases/latest) 下载：
 
 ```text
-FuckThePaste-Setup-1.2.5-x64.exe
+FuckThePaste-Setup-1.2.6-x64.exe
 ```
 
 安装包默认安装到：
@@ -100,13 +106,13 @@ FuckThePaste-Setup-1.2.5-x64.exe
 
 这是当前用户安装，不需要管理员权限。安装器支持中文，提供可选的开机启动与桌面快捷方式，并可通过“应用和功能”或开始菜单中的卸载程序移除。
 
-同一个 Release 也包含单文件便携版 `FuckThePaste.exe`。如果从旧版本升级，建议首次手动下载 v1.2.5 安装包；较新的安装版可直接使用设置中的在线更新。
+同一个 Release 也包含单文件便携版 `FuckThePaste.exe`。如果从旧版本升级，建议首次手动下载 v1.2.6 安装包；较新的安装版可直接使用设置中的在线更新。
 
 发布资产旁提供对应的 `.sha256` 文件，可在 PowerShell 中校验：
 
 ```powershell
-$expected = (Get-Content .\FuckThePaste-Setup-1.2.5-x64.exe.sha256).Split()[0]
-$actual = (Get-FileHash .\FuckThePaste-Setup-1.2.5-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$expected = (Get-Content .\FuckThePaste-Setup-1.2.6-x64.exe.sha256).Split()[0]
+$actual = (Get-FileHash .\FuckThePaste-Setup-1.2.6-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $actual -eq $expected
 ```
 
@@ -169,20 +175,20 @@ git clone https://github.com/Msg-Lbo/FuckThePaste.git
 cd FuckThePaste
 cargo test --locked
 cargo build --release --locked
-iscc "/DMyAppVersion=1.2.5" "installer\FuckThePaste.iss"
+iscc "/DMyAppVersion=1.2.6" "installer\FuckThePaste.iss"
 ```
 
 构建结果：
 
 ```text
 target\release\FuckThePaste.exe
-dist\FuckThePaste-Setup-1.2.5-x64.exe
+dist\FuckThePaste-Setup-1.2.6-x64.exe
 ```
 
 发布新版本时先更新 `Cargo.toml` 的版本号，再提交并推送标签：
 
 ```powershell
-git tag v1.2.5
+git tag v1.2.6
 git push origin main --follow-tags
 ```
 

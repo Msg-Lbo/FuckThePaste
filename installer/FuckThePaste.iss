@@ -2,7 +2,7 @@
 #define MyAppPublisher "Msg-Lbo"
 #define MyAppExeName "FuckThePaste.exe"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.5"
+  #define MyAppVersion "1.2.6"
 #endif
 
 [Setup]
